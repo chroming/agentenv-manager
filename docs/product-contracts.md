@@ -439,6 +439,14 @@ Empty Trash includes retained folders from failed deletion and interrupted moves
 the same confirmation and per-item progress flow. Review shows the exact retained
 paths; original directories, restoring/restored records and historical recovery are
 not deletion targets. Storage identity and restore state are rechecked at commit.
+Persisted device/inode values are evidence of an earlier directory, not perpetual
+deletion authority. A changed identity at a still-direct, journal-confined Trash
+path remains visible and opens a fresh warning preview of that current path.
+Preview changes no record or contents. Explicit confirmation binds the current
+device/inode and journal content; another replacement or journal change requires
+another review. This renewed grant permits deleting only that retained folder,
+never restoring it or mutating the old Git registration. Symlinks and redirected
+ancestor paths cannot receive a renewed grant. Unknown size stays unknown.
 Unknown remaining size never delays deletion. Metadata-only Git cleanup stays in
 the full recovery view, not in Trash, and cannot prevent Trash from becoming empty.
 

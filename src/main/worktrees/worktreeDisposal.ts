@@ -30,6 +30,7 @@ const journalSchema = z.object({
   originalHead: z.string().optional(), originalGitFile: z.string().max(4096).optional(), detached: z.boolean().optional(), pendingGitCleanup: z.boolean().optional(), registrationError: z.string().optional(), notes: z.array(z.string()).optional()
 }).strict();
 type Journal = z.infer<typeof journalSchema>;
+const changedTrashWarning = "Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.";
 
 export const createWorktreeDisposal = ({ appDataRoot, lookup, branchAvailable, resolveHead }: {
   appDataRoot: string;
@@ -38,19 +39,21 @@ export const createWorktreeDisposal = ({ appDataRoot, lookup, branchAvailable, r
   resolveHead(path: string): Promise<string>;
 }) => {
   const root = join(appDataRoot, "worktree-trash");
-  const issued = new Map<string, { entry: WorktreeEntry; identity?: WorktreeRestoreRegistration; directoryIdentity?: DirectoryIdentity; gitWriteInProgress?: boolean; mode: WorktreeDisposalMode; at: number; journalId?: string }>();
+  const issued = new Map<string, { entry: WorktreeEntry; identity?: WorktreeRestoreRegistration; directoryIdentity?: DirectoryIdentity; gitWriteInProgress?: boolean; mode: WorktreeDisposalMode; at: number; journalId?: string; journalHash?: string; trashIdentityChanged?: boolean }>();
   const journalPath = (id: string) => join(root, `${z.string().uuid().parse(id)}.json`);
   const save = async (item: Journal) => writeAtomic(journalPath(item.id), `${JSON.stringify(journalSchema.parse(item), null, 2)}\n`);
-  const read = async (id: string): Promise<Journal> => {
+  const readWithHash = async (id: string): Promise<{ item: Journal; hash: string }> => {
     const path = journalPath(id), info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink() || info.size > 1024 * 1024) throw new Error("Unverified Worktree Trash record; nothing was changed");
-    const item = journalSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    const text = await readFile(path, "utf8");
+    const item = journalSchema.parse(JSON.parse(text));
     const allowed = [join(root, id, "files"), join(dirname(item.entry.path), ".agentenv-worktree-trash", id, "files")];
     if (item.id !== id || !allowed.includes(item.storage) || resolve(item.entry.path) !== item.entry.path ||
       (!item.identity && !item.directoryIdentity) || item.identity && item.identity.commonDir !== item.entry.commonDir ||
       item.identity && item.directoryIdentity && (item.identity.worktreeDevice !== item.directoryIdentity.worktreeDevice || item.identity.worktreeInode !== item.directoryIdentity.worktreeInode)) throw new Error("Unverified Worktree Trash identity");
-    return item;
+    return { item, hash: hashFileContent(text) };
   };
+  const read = async (id: string): Promise<Journal> => (await readWithHash(id)).item;
   const projection = (item: Journal): WorktreeRecoveryRecord => ({
     id: item.id, mode: item.mode, path: item.entry.path, repositoryPath: item.entry.repositoryPath,
     head: item.entry.head ?? "", branch: item.entry.branch, createdAt: item.createdAt,
@@ -122,11 +125,20 @@ export const createWorktreeDisposal = ({ appDataRoot, lookup, branchAvailable, r
   const writePointer = async (path: string, text: string) => {
     if (await readFile(join(path, ".git"), "utf8") !== text) await writeAtomic(join(path, ".git"), text);
   };
-  const validateStorage = async (item: Journal) => {
+  const currentStorageIdentity = async (item: Journal): Promise<DirectoryIdentity> => {
     const info = await lstat(item.storage, { bigint: true });
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(item.storage) !== item.storage) {
+      throw new Error(`Worktree Trash path is not a direct directory; nothing was removed. Check this retained path: ${item.storage}`);
+    }
+    return { worktreeDevice: String(info.dev), worktreeInode: String(info.ino) };
+  };
+  const sameDirectory = (first: DirectoryIdentity, second: DirectoryIdentity) =>
+    first.worktreeDevice === second.worktreeDevice && first.worktreeInode === second.worktreeInode;
+  const validateStorage = async (item: Journal) => {
+    const current = await currentStorageIdentity(item);
     const identity = item.directoryIdentity ?? item.identity!;
-    if (!info.isDirectory() || info.isSymbolicLink() || String(info.dev) !== identity.worktreeDevice || String(info.ino) !== identity.worktreeInode) {
-      throw new Error("Worktree Trash contents changed identity; nothing else was removed");
+    if (!sameDirectory(current, identity)) {
+      throw new Error(`Worktree Trash contents changed identity; nothing else was removed. Review this item again in Trash. Path: ${item.storage}. Expected device/inode: ${identity.worktreeDevice}/${identity.worktreeInode}; current: ${current.worktreeDevice}/${current.worktreeInode}`);
     }
   };
   const resumeMove = async (item: Journal) => {
@@ -214,13 +226,21 @@ export const createWorktreeDisposal = ({ appDataRoot, lookup, branchAvailable, r
   return {
     preview: async (commonDir: string, path: string, mode: WorktreeDisposalMode) => prepare(await lookup(commonDir, path), mode),
     previewTrash: async (id: string) => {
-      const item = await read(id);
+      const { item, hash: journalHash } = await readWithHash(id);
       assertTrashDeletionAllowed(item);
-      if (!(await missing(item.storage) && item.pendingGitCleanup)) await validateStorage(item);
+      const directoryIdentity = await missing(item.storage) && item.pendingGitCleanup ? undefined : await currentStorageIdentity(item);
+      const trashIdentityChanged = Boolean(directoryIdentity && !sameDirectory(directoryIdentity, item.directoryIdentity ?? item.identity!));
       const previewId = randomUUID(), entry = retainedEntry(item);
-      issued.set(previewId, { entry, identity: item.identity, mode: "permanent", at: Date.now(), journalId: id });
-      const gitWriteInProgress = item.identity ? Boolean(await findWorktreeWriterLock(item.identity.gitDir).catch(() => undefined)) : false;
-      return { mode: "permanent" as const, previewId, entry, fingerprint: previewId, checkedAt: new Date().toISOString(), backupRequired: false, forceRequired: false, savedWorkspace: false, gitWriteInProgress };
+      if (trashIdentityChanged) entry.sizeBytes = undefined;
+      issued.set(previewId, { entry, identity: item.identity, directoryIdentity, trashIdentityChanged, mode: "permanent", at: Date.now(), journalId: id,
+        journalHash });
+      const gitWriteInProgress = item.identity && !trashIdentityChanged ? Boolean(await findWorktreeWriterLock(item.identity.gitDir).catch(() => undefined)) : false;
+      if (journalHash !== (await readWithHash(id)).hash) {
+        issued.delete(previewId);
+        throw new Error("Worktree Trash record changed while preparing Preview. Review this item again; nothing was removed.");
+      }
+      return { mode: "permanent" as const, previewId, entry, fingerprint: previewId, checkedAt: new Date().toISOString(), backupRequired: false, forceRequired: false, savedWorkspace: false, gitWriteInProgress,
+        ...(trashIdentityChanged ? { trashIdentityChanged: true } : {}) };
     },
     remove: async (preview: WorktreeCleanupPreview, progress?: (phase: "preparing" | "removing" | "verifying") => void, signal?: AbortSignal, onDiagnostic?: (value: WorktreeRemovalDiagnostics) => void) => {
       const deadlineAt = performance.now() + WORKTREE_REMOVAL_TIMEOUT_MS;
@@ -228,8 +248,22 @@ export const createWorktreeDisposal = ({ appDataRoot, lookup, branchAvailable, r
       if (!request || request.mode !== preview.mode || Date.now() - request.at > 10 * 60_000) throw new Error("Cleanup review expired. Review this Worktree again.");
       progress?.("preparing");
       if (request.journalId) {
-        const item = await read(request.journalId);
+        const { item, hash: journalHash } = await readWithHash(request.journalId);
         assertTrashDeletionAllowed(item);
+        if (request.journalHash !== journalHash) throw new Error("Worktree Trash record changed after Preview. Review this item again; nothing was removed.");
+        if (request.directoryIdentity && !sameDirectory(request.directoryIdentity, await currentStorageIdentity(item))) throw new Error("Worktree Trash contents changed identity after Preview. Review this item again; nothing was removed.");
+        if (!request.directoryIdentity && !await missing(item.storage)) throw new Error("Worktree Trash contents appeared after Preview. Review this item again; nothing was removed.");
+        if (request.trashIdentityChanged) {
+          // New confirmation grants only this retained directory, not the old Git registration.
+          preserveGit(item);
+          item.directoryIdentity = request.directoryIdentity;
+          item.entry.sizeBytes = undefined;
+          item.pendingGitCleanup = false;
+          item.registrationError = undefined;
+          item.mode = "permanent";
+          item.phase = "deleting";
+          await save(item);
+        }
         return purge(item, progress, signal, deadlineAt, onDiagnostic);
       }
       const entry = request.entry;
@@ -277,10 +311,17 @@ export const createWorktreeDisposal = ({ appDataRoot, lookup, branchAvailable, r
         if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
         try {
           const item = await read(name.slice(0, -5));
-          if (item.phase === "moved") { await validateStorage(item); paths.add(item.storage); }
-          if (item.phase === "deleting" || item.phase === "restoring") paths.add(item.storage);
+          let identityChanged = false;
+          if (["prepared", "moved", "deleting"].includes(item.phase) && !await missing(item.storage)) {
+            identityChanged = !sameDirectory(await currentStorageIdentity(item), item.directoryIdentity ?? item.identity!);
+          }
+          if (["moved", "deleting", "restoring"].includes(item.phase)) paths.add(item.storage);
           if (item.phase === "prepared" && await missing(item.storage)) continue;
-          if (item.mode === "trash" && item.phase !== "restored" || item.pendingGitCleanup || ["prepared", "moved", "deleting"].includes(item.phase)) records.push(projection(item));
+          if (item.mode === "trash" && item.phase !== "restored" || item.pendingGitCleanup || ["prepared", "moved", "deleting"].includes(item.phase)) {
+            const record = projection(item);
+            records.push(identityChanged ? { ...record, sourceSizeBytes: undefined, reclaimedSizeBytes: undefined,
+              verificationWarnings: [...(record.verificationWarnings ?? []), changedTrashWarning] } : record);
+          }
         } catch (error) { issues.push(`${name}: ${error instanceof Error ? error.message : String(error)}`); }
       }
       return { records, issues, paths };

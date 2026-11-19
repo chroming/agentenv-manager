@@ -282,6 +282,27 @@ describe("WorktreeDialog", () => {
     await waitFor(() => expect(api.removeWorktree).toHaveBeenCalledTimes(3));
   });
 
+  it("warns about stale Trash identity while keeping explicit deletion available at the current path", async () => {
+    const api = installApi();
+    const retainedPath = "/data/worktree-trash/reviewed/files";
+    api.listWorktreeRecovery.mockResolvedValue({ records: [{ id: "reviewed", mode: "permanent", path: dirty.path,
+      status: "removed", disposalIncomplete: true, retainedPath, createdAt: inventory.scannedAt }], issues: [] });
+    api.previewWorktreeTrashDeletion.mockResolvedValue({ ...preparedPreview(dirty), mode: "permanent", trashIdentityChanged: true,
+      entry: { ...dirty, path: retainedPath, sizeBytes: undefined } });
+    render(<WorktreeWorkspace />); await screen.findByText(clean.path);
+    fireEvent.click(screen.getByRole("button", { name: "Worktree Trash" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Empty Trash..." }));
+    const confirm = await screen.findByRole("dialog", { name: "Permanently delete Worktrees?" });
+    expect(await within(confirm).findByText("Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.")).toBeInTheDocument();
+    expect(within(confirm).getByText(retainedPath)).toBeInTheDocument();
+    expect(within(confirm).getByText("Needs review")).toBeInTheDocument();
+    const remove = within(confirm).getByRole("button", { name: "Permanently delete 1" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    expect(api.removeWorktree).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    await waitFor(() => expect(api.removeWorktree).toHaveBeenCalledOnce());
+  });
+
   it("still offers Empty Trash when only failed permanent-deletion contents remain", async () => {
     const api = installApi();
     api.listWorktreeRecovery.mockResolvedValue({ records: [{ id: "partial", mode: "permanent", path: dirty.path,

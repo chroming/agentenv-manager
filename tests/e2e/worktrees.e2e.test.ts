@@ -34,6 +34,70 @@ afterEach(async () => {
 }, 30_000);
 
 describe("Worktrees desktop workflow", () => {
+  it.each(["en", "zh_CN", "zh_TW"] as const)("reviews changed Trash identity before deleting only its current retained folder in %s", async (locale) => {
+    root = await realpath(await mkdtemp(join(tmpdir(), "aem-trash-identity-ui-")));
+    const home = join(root, "home"), data = join(root, "data"), repo = join(home, "repo"), tree = join(root, "task");
+    await mkdir(home); await mkdir(data);
+    await run("git", ["init", "-b", "main", repo]);
+    await writeFile(join(repo, "README.md"), "Preserve the main repository\n");
+    await run("git", ["-C", repo, "add", "."]);
+    await run("git", ["-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-m", "base"]);
+    await run("git", ["-C", repo, "worktree", "add", "-b", "task", tree]);
+    const admin = (await run("git", ["-C", tree, "rev-parse", "--absolute-git-dir"])).stdout.trim();
+    await writeFile(join(data, "agentenv-data.json"), '{"formatVersion":2}');
+    await writeFile(join(data, "settings.json"), JSON.stringify({ locale, enabledTargetIds: [], agentDiscoveryVersion: 1,
+      agentDiscoveryReviewedIds: ["opencode", "codex", "claude-code", "antigravity", "antigravity-app", "trae-cli", "pi", "workbuddy"],
+      telemetryEnabled: false, telemetryConsentVersion: 1, skillAutoCheckEnabled: false, backupRetentionDays: null }));
+    app = await electron.launch({ executablePath: electronPath as unknown as string,
+      args: ["--disable-gpu", `--user-data-dir=${join(root, "electron")}`, join(process.cwd(), "out", "main", "main.js")],
+      env: { ...process.env, AGENTENV_AUTOMATION: "1", AGENTENV_DATA_ROOT: data, AGENTENV_HOME: home,
+        AGENTENV_FAKE_HOME: join(root, "fake"), AGENTENV_LOG_ROOT: join(root, "logs"), AGENTENV_CACHE_ROOT: join(root, "cache") } });
+    const page = await app.firstWindow(); page.setDefaultTimeout(10_000);
+    await expect.poll(() => page.evaluate(() => window.agentEnv.readStartupStatus())).toEqual({ state: "ready" });
+    const moved = await page.evaluate(async ({ repo, tree }) => {
+      await window.agentEnv.addWorktreeScanRoot(repo);
+      const inventory = await window.agentEnv.inventoryWorktrees();
+      if ("cancelled" in inventory) throw new Error("Unexpected cancellation");
+      const entry = inventory.entries.find((item) => item.path === tree)!;
+      return window.agentEnv.removeWorktree(await window.agentEnv.previewWorktreeCleanup(entry.commonDir, tree, true, "trash"));
+    }, { repo, tree });
+    const journalPath = join(data, "worktree-trash", `${moved.id}.json`);
+    const journal = JSON.parse(await readFile(journalPath, "utf8"));
+    journal.directoryIdentity.worktreeDevice = "0"; journal.identity.worktreeDevice = "0";
+    const recorded = JSON.stringify(journal);
+    await writeFile(journalPath, recorded);
+    const backlink = await readFile(join(admin, "gitdir"), "utf8");
+    await mkdir(tree); await writeFile(join(tree, "new-work.txt"), "Keep the reused original path\n");
+    const t = (key: string) => translate(locale, key);
+    await page.getByRole("button", { name: t("Worktrees"), exact: true }).click();
+    await page.locator(".worktree-workspace").getByRole("button", { name: t("Worktree Trash"), exact: true }).click();
+    await page.getByRole("button", { name: t("Empty Trash..."), exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: t("Permanently delete Worktrees?"), exact: true });
+    await confirm.getByText(t("Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.")).waitFor();
+    await confirm.getByText(moved.retainedPath!, { exact: true }).waitFor();
+    expect(await readFile(journalPath, "utf8")).toBe(recorded);
+    expect(await readFile(join(moved.retainedPath!, "README.md"), "utf8")).toBe("Preserve the main repository\n");
+    const captures = "/tmp/agentenv-trash-identity-review"; await mkdir(captures, { recursive: true });
+    for (const [width, height] of [[920, 620], [1180, 728], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      const remove = confirm.getByRole("button", { name: translate(locale, "Permanently delete {{count}}", { count: 1 }), exact: true });
+      await remove.click({ trial: true });
+      expect(await confirm.evaluate((element) => {
+        const box = element.getBoundingClientRect(), body = element.querySelector<HTMLElement>(".ui-dialog-body")!;
+        const footer = element.querySelector(".ui-dialog-footer")!.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+          body.scrollWidth <= body.clientWidth + 1 && footer.bottom <= innerHeight;
+      })).toBe(true);
+      await page.screenshot({ path: join(captures, `${locale}-${width}.png`) });
+    }
+    await confirm.getByRole("button", { name: translate(locale, "Permanently delete {{count}}", { count: 1 }), exact: true }).click();
+    await page.getByRole("dialog", { name: t("Cleanup results"), exact: true }).getByText(t("Deleted"), { exact: true }).waitFor();
+    await expect(lstat(moved.retainedPath!)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(tree, "new-work.txt"), "utf8")).toBe("Keep the reused original path\n");
+    expect(await readFile(join(admin, "gitdir"), "utf8")).toBe(backlink);
+    expect((await page.evaluate(() => window.agentEnv.listWorktreeRecovery("trash"))).records).toEqual([]);
+  }, 60_000);
+
   it.each(["manual", "timeout"] as const)("handles %s for a paused tenth deletion in a fourteen-item queue and retries only its retained remainder", async (mode) => {
     root = await realpath(await mkdtemp(join(tmpdir(), "aem-stop-worktree-ui-")));
     const home = join(root, "home"), data = join(root, "data"), repo = join(home, "repo"), trees = join(root, "trees");

@@ -461,6 +461,103 @@ it("rejects a journal redirected at an unrelated folder without deleting that fo
   expect(await fs.readFile(join(external, "keep.txt"), "utf8")).toBe("not authorized");
 });
 
+it.each(["device", "inode", "legacy"] as const)("offers a new explicit Trash review when the persisted %s identity is stale", async (kind) => {
+  const { tree, data, root, service, common, admin } = await fixture();
+  const moved = await service.remove(await service.preview(common, tree, true, "trash"));
+  const path = join(data, "worktree-trash", `${moved.id}.json`);
+  const journal = JSON.parse(await fs.readFile(path, "utf8"));
+  if (kind === "inode") {
+    journal.directoryIdentity.worktreeInode = "0";
+    journal.identity.worktreeInode = "0";
+  } else {
+    journal.identity.worktreeDevice = "0";
+    if (kind === "legacy") delete journal.directoryIdentity;
+    else journal.directoryIdentity.worktreeDevice = "0";
+  }
+  const recorded = JSON.stringify(journal);
+  await fs.writeFile(path, recorded);
+  const backlink = await fs.readFile(join(admin, "gitdir"), "utf8");
+  await fs.mkdir(tree);
+  await fs.writeFile(join(tree, "keep.txt"), "new working copy");
+  const inventory = await service.listRecovery("trash");
+  expect(inventory.records).toContainEqual(expect.objectContaining({ id: moved.id,
+    verificationWarnings: expect.arrayContaining([expect.stringContaining("changed")]) }));
+  expect((await service.inventory("background")).entries.some((entry) => entry.path === moved.retainedPath)).toBe(false);
+  const preview = await service.previewTrashDeletion(moved.id);
+  expect(preview).toMatchObject({ trashIdentityChanged: true, entry: { path: moved.retainedPath } });
+  expect(await fs.readFile(path, "utf8")).toBe(recorded);
+  expect(await fs.readFile(join(moved.retainedPath!, "file.txt"), "utf8")).toBe("base\n");
+  await service.remove(preview);
+  await expect(fs.lstat(moved.retainedPath!)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(join(tree, "keep.txt"), "utf8")).toBe("new working copy");
+  expect(await fs.readFile(join(admin, "gitdir"), "utf8")).toBe(backlink);
+  expect(await fs.readdir(join(root, "repo"))).toContain("file.txt");
+});
+
+it("does not authorize another directory replacing a newly reviewed Trash folder", async () => {
+  const { tree, data, root, service, common } = await fixture();
+  const moved = await service.remove(await service.preview(common, tree, true, "trash"));
+  const path = join(data, "worktree-trash", `${moved.id}.json`);
+  const journal = JSON.parse(await fs.readFile(path, "utf8"));
+  journal.directoryIdentity.worktreeDevice = "0"; journal.identity.worktreeDevice = "0";
+  await fs.writeFile(path, JSON.stringify(journal));
+  const preview = await service.previewTrashDeletion(moved.id);
+  await fs.rename(moved.retainedPath!, join(root, "original-trash"));
+  await fs.mkdir(moved.retainedPath!);
+  await fs.writeFile(join(moved.retainedPath!, "keep.txt"), "replacement");
+  await expect(service.remove(preview)).rejects.toThrow(/changed/);
+  expect(await fs.readFile(join(moved.retainedPath!, "keep.txt"), "utf8")).toBe("replacement");
+  expect(await fs.readFile(join(root, "original-trash", "file.txt"), "utf8")).toBe("base\n");
+});
+
+it("requires a new review to delete a replaced Trash directory and never grants restore authority", async () => {
+  const { tree, root, service, common } = await fixture();
+  const moved = await service.remove(await service.preview(common, tree, true, "trash"));
+  const before = await service.previewTrashDeletion(moved.id);
+  await fs.rename(moved.retainedPath!, join(root, "previous-trash"));
+  await fs.mkdir(moved.retainedPath!); await fs.writeFile(join(moved.retainedPath!, "current.txt"), "current remainder");
+  await expect(service.remove(before)).rejects.toThrow(/changed/);
+  const reviewed = await service.previewTrashDeletion(moved.id);
+  expect(reviewed.trashIdentityChanged).toBe(true);
+  const cancel = new AbortController(); cancel.abort();
+  expect(await service.remove(reviewed, undefined, cancel.signal)).toMatchObject({ cancelled: true });
+  await expect(service.restore(moved.id)).rejects.toThrow(/cannot be restored/);
+  expect(await fs.readFile(join(moved.retainedPath!, "current.txt"), "utf8")).toBe("current remainder");
+  await service.remove(await service.previewTrashDeletion(moved.id));
+  await expect(fs.lstat(moved.retainedPath!)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await fs.readFile(join(root, "previous-trash", "file.txt"), "utf8")).toBe("base\n");
+});
+
+it("rejects a changed Trash journal after the new review without changing its contents", async () => {
+  const { tree, data, service, common } = await fixture();
+  const moved = await service.remove(await service.preview(common, tree, true, "trash"));
+  const preview = await service.previewTrashDeletion(moved.id);
+  const path = join(data, "worktree-trash", `${moved.id}.json`);
+  const journal = JSON.parse(await fs.readFile(path, "utf8"));
+  journal.phase = "restoring";
+  await fs.writeFile(path, JSON.stringify(journal));
+  await expect(service.remove(preview)).rejects.toThrow(/restore/);
+  expect(await fs.readFile(join(moved.retainedPath!, "file.txt"), "utf8")).toBe("base\n");
+  journal.phase = "moved"; journal.notes = ["changed after Preview"];
+  await fs.writeFile(path, JSON.stringify(journal));
+  const next = await service.previewTrashDeletion(moved.id);
+  journal.notes = ["changed a second time"];
+  await fs.writeFile(path, JSON.stringify(journal));
+  await expect(service.remove(next)).rejects.toThrow(/record changed after Preview/);
+  expect(await fs.readFile(join(moved.retainedPath!, "file.txt"), "utf8")).toBe("base\n");
+});
+
+it.each(["directory", "parent"] as const)("refuses a redirected Trash %s even on a new explicit review", async (redirect) => {
+  const { tree, root, service, common } = await fixture();
+  const moved = await service.remove(await service.preview(common, tree, true, "trash"));
+  const source = redirect === "directory" ? moved.retainedPath! : join(moved.retainedPath!, "..");
+  const outside = join(root, "external-trash");
+  await fs.rename(source, outside);
+  await fs.symlink(outside, source, process.platform === "win32" ? "junction" : "dir");
+  await expect(service.previewTrashDeletion(moved.id)).rejects.toThrow(/not a direct directory/);
+  expect(await fs.readFile(join(outside, redirect === "directory" ? "file.txt" : "files/file.txt"), "utf8")).toBe("base\n");
+});
+
 it.each(["trash", "permanent"] as const)("supports relative Git registration paths for %s", async (mode) => {
   const { tree, service, common, admin, git } = await fixture();
   const pointer = `gitdir: ${relative(tree, admin)}\n`;

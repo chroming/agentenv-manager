@@ -116,6 +116,7 @@ export interface WorktreeCleanupPreview {
   forceRequired: boolean;
   savedWorkspace: boolean;
   gitWriteInProgress?: boolean;
+  trashIdentityChanged?: boolean;
   workspaceImpactUnknown?: boolean;
   gitFingerprint?: string;
 }

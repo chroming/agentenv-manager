@@ -46,6 +46,9 @@ export function WorktreeCleanupReview({ items, mode, busy, onRetry }: {
     {mode && previews.some((preview) => preview.gitWriteInProgress) ? <Notice tone="warning" icon={<AlertTriangle size={15} />}>
       {t("Git may still be writing. Cleanup can continue; Git metadata will be left unchanged.")}
     </Notice> : null}
+    {previews.some((preview) => preview.trashIdentityChanged) ? <Notice tone="warning" icon={<AlertTriangle size={15} />}>
+      {t("Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.")}
+    </Notice> : null}
     {mode && previews.some((preview) => preview.workspaceImpactUnknown) ? <Notice tone="info">
       {t("Workspace references could not be checked. Cleanup can continue; saved references will not be changed.")}
     </Notice> : null}
@@ -60,9 +63,9 @@ export function WorktreeCleanupReview({ items, mode, busy, onRetry }: {
             <CatalogSortMetric kind="size" label={t("Size")} value={item.entry.sizeBytes} />
           </span> : undefined}
           state={<InteractiveStatus size="metadata" busy={!item.preview && !item.error}
-            statusKind={item.error ? "error" : "neutral"}
+            statusKind={item.error ? "error" : item.preview?.trashIdentityChanged ? "warning" : "neutral"}
             label={item.error ? t("Could not prepare") : !item.preview ? t("Checking...")
-              : mode ? t("Ready") : t(item.preview.backupRequired ? "Recovery copy required" : "No local changes")} />}
+              : item.preview.trashIdentityChanged ? t("Needs review") : mode ? t("Ready") : t(item.preview.backupRequired ? "Recovery copy required" : "No local changes")} />}
           actions={item.error ? <IconButton label={t("Retry review of {{name}}", { name: worktreeName(item.entry.path) })}
             variant="ghost" disabled={busy} onClick={() => onRetry(item)}><RotateCcw size={15} /></IconButton> : undefined} />
         {item.error ? <Notice tone="danger" icon={<AlertTriangle size={15} />} role="alert">

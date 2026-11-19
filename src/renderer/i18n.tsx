@@ -6055,6 +6055,7 @@ Object.assign(zhCN, {
   "Deleted {{count}} backups": "已删除 {{count}} 个备份",
   "Removing shared copies affects every Agent that reads this folder, including Agents not listed here.": "移除共享副本会影响读取此目录的所有 Agent，包括未在这里列出的 Agent。",
   "Only retained Trash folders are deleted. Original folders and previous recovery points are not changed.": "只删除回收站内保留的目录，不改动原目录或旧恢复点。",
+  "Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.": "回收站目录与旧记录不再匹配。请核对下方当前存放路径后确认删除。原目录和 Git 登记信息不会改动。",
   "Review again": "重新预览",
   "Some additional history files could not be checked. Only the listed files will be deleted.": "部分附属历史文件暂时无法检查。只删除列表中列出的文件。"
 });
@@ -6068,6 +6069,7 @@ Object.assign(zhTW, {
   "Deleted {{count}} backups": "已刪除 {{count}} 個備份",
   "Removing shared copies affects every Agent that reads this folder, including Agents not listed here.": "移除共用副本會影響讀取此目錄的所有 Agent，包括未在這裡列出的 Agent。",
   "Only retained Trash folders are deleted. Original folders and previous recovery points are not changed.": "僅刪除資源回收筒內保留的目錄，不更動原目錄或舊復原點。",
+  "Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.": "資源回收筒目錄與舊記錄不再相符。請核對下方目前存放路徑後確認刪除。原目錄和 Git 登記資訊不會更動。",
   "Review again": "重新預覽",
   "Some additional history files could not be checked. Only the listed files will be deleted.": "部分附屬歷史檔案暫時無法檢查。僅刪除清單中列出的檔案。"
 });
