@@ -101,7 +101,7 @@ export interface SkillLibraryStore {
   findManagedInstallPaths(libraryId: string, targetPaths: TargetPaths[]): Promise<string[]>;
   listCleanupBackups(id?: string): Promise<SkillCleanupBackupSummary[]>;
   listCleanupBackupMetadata?(id?: string): Promise<SkillCleanupBackupSummary[]>;
-  previewCleanupBackup(id: string): Promise<ManagedBackupFile[]>;
+  previewCleanupBackup(id: string, includeRestoreScope?: boolean): Promise<ManagedBackupFile[]>;
   recoverInterruptedCleanupBackups(): Promise<import("./skillCleanupBackupStore").SkillCleanupRecoveryResult>;
   listPendingCleanupRecoveries(): Promise<string[]>;
   readCleanupRecoveryPaths(id: string): Promise<string[]>;

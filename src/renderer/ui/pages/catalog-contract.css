@@ -4,7 +4,7 @@
 .skill-source-candidate-head {
   --source-candidate-indent: 72px;
   column-gap: 10px;
-  grid-template-columns: [content] 24px 28px minmax(125px, 1fr) [status] minmax(130px, 0.5fr) [actions] 38px;
+  grid-template-columns: [content] 24px 28px minmax(125px, 1fr) [status] var(--skill-status-width) [actions] var(--skill-action-width);
 }
 
 .skill-source-table-head {
@@ -15,7 +15,7 @@
   display: grid;
   font-size: var(--font-size-caption);
   min-height: var(--catalog-header-height);
-  padding: 0 12px;
+  padding: 0 14px;
   position: sticky;
   top: 0;
   z-index: var(--z-raised);
@@ -26,7 +26,7 @@
   align-items: center;
   display: grid;
   min-width: 0;
-  padding: 0 12px;
+  padding: 0 14px;
 }
 
 .skill-source-candidate-head {
@@ -51,7 +51,7 @@
 .skill-source-list.can-merge .skill-source-candidate,
 .skill-source-list.can-merge .skill-source-candidate-head {
   --source-candidate-indent: 102px;
-  grid-template-columns: [content] 20px 24px 28px minmax(110px, 1fr) [status] minmax(130px, 0.5fr) [actions] 38px;
+  grid-template-columns: [content] 20px 24px 28px minmax(110px, 1fr) [status] var(--skill-status-width) [actions] var(--skill-action-width);
 }
 
 .skill-source-table-head.can-merge > span:first-child {
@@ -71,7 +71,7 @@
   grid-template-areas: "disclosure artwork identity status more";
   box-sizing: border-box;
   min-height: var(--resource-row-default);
-  padding: 6px 12px;
+  padding: 6px 14px;
   transition: background-color var(--motion-fast);
 }
 
@@ -161,14 +161,14 @@
   .skill-source-group-row,
   .skill-source-candidate,
   .skill-source-candidate-head {
-    grid-template-columns: [content] 24px 28px minmax(190px, 1fr) [status] minmax(130px, 0.5fr) [actions] 38px;
+    grid-template-columns: [content] 24px 28px minmax(190px, 1fr) [status] var(--skill-status-width) [actions] var(--skill-action-width);
   }
 
   .skill-source-table-head.can-merge,
   .skill-source-list.can-merge .skill-source-group-row,
   .skill-source-list.can-merge .skill-source-candidate,
   .skill-source-list.can-merge .skill-source-candidate-head {
-    grid-template-columns: [content] 20px 24px 28px minmax(166px, 1fr) [status] minmax(130px, 0.5fr) [actions] 38px;
+    grid-template-columns: [content] 20px 24px 28px minmax(166px, 1fr) [status] var(--skill-status-width) [actions] var(--skill-action-width);
   }
 }
 
@@ -177,21 +177,21 @@
   .skill-source-group-row,
   .skill-source-candidate,
   .skill-source-candidate-head {
-    --source-candidate-indent: 60px;
-    column-gap: 8px;
-    grid-template-columns: [content] 20px 24px minmax(120px, 1fr) [status] minmax(130px, 0.5fr) [actions] 38px;
+    --source-candidate-indent: 64px;
+    column-gap: 10px;
+    grid-template-columns: [content] 20px 24px minmax(120px, 1fr) [status] var(--skill-status-width) [actions] var(--skill-action-width);
   }
 
   .skill-source-table-head.can-merge,
   .skill-source-list.can-merge .skill-source-group-row,
   .skill-source-list.can-merge .skill-source-candidate,
   .skill-source-list.can-merge .skill-source-candidate-head {
-    --source-candidate-indent: 84px;
-    grid-template-columns: [content] 18px 20px 22px minmax(108px, 1fr) [status] minmax(130px, 0.5fr) [actions] 38px;
+    --source-candidate-indent: 90px;
+    grid-template-columns: [content] 18px 20px 22px minmax(108px, 1fr) [status] var(--skill-status-width) [actions] var(--skill-action-width);
   }
 
   .skill-source-table-head > span:first-child {
-    padding-inline-start: 60px;
+    padding-inline-start: 64px;
   }
 
   .skill-source-table-head.can-merge > span:first-child {
@@ -199,7 +199,7 @@
   }
 
   .skill-source-table-head.can-merge > span:nth-child(2) {
-    padding-inline-start: 58px;
+    padding-inline-start: 62px;
   }
 
   .skill-source-group-row {

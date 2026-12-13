@@ -130,7 +130,7 @@ export const AgentDiscoveryDialog = ({
               ? t("Detected via desktop app")
               : agent.health.executableSource === "override"
                 ? t("Custom command")
-                : t("Detected");
+                : undefined;
           const checked = selected.has(agent.id);
           const recoveryRequired = recoveryAgentIds.has(agent.id);
           const setupAction = setupActions[agent.id] ?? { kind: "review-current" as const };

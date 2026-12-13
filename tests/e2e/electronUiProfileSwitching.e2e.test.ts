@@ -3820,6 +3820,7 @@ describe("Electron UI profile switching e2e", () => {
     await cleanupHistory
       .getByRole("button", { name: "Restore cleanup target-only-reviewer" })
       .click();
+    await page.getByRole("dialog", { name: "Restore backup" }).getByRole("button", { name: "Restore", exact: true }).click();
     await expect
       .poll(() => page.locator(".app-feedback").textContent(), { timeout: 5_000 })
       .toContain("Skill cleanup undone");
@@ -6598,7 +6599,7 @@ describe("Electron UI profile switching e2e", () => {
     ).resolves.toBe(false);
     await openCodeCard.getByRole("button", { name: "OpenCode", exact: true }).waitFor();
     await expect.poll(() => openCodeCard.locator(".target-workflow-profile").textContent())
-      .toBe("Not configured");
+      .toBe("Configure");
   }, standardElectronTestTimeout);
 
   it("stops managing OpenCode by restoring the environment from before takeover", async () => {
@@ -6839,7 +6840,7 @@ describe("Electron UI profile switching e2e", () => {
     expect(policySurface.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
     expect(await instructionsRow.locator('[title="1 of 1 enabled"]').count()).toBe(1);
     expect(await skillsRow.locator('[title="1 of 1 enabled"]').count()).toBe(1);
-    expect(await mcpRow.locator('[title="2 selected"]').count()).toBe(1);
+    expect(await mcpRow.locator('[title="2 of 3 enabled"]').count()).toBe(1);
 
     await setComposerResourcePolicy(page, "Instructions", "OpenCode", "Turn off");
     await setComposerResourcePolicy(page, "Skills", "OpenCode", "Turn off");
@@ -8146,6 +8147,7 @@ describe("Electron UI profile switching e2e", () => {
     await migrationHistoryRow
       .getByRole("button", { name: `Restore cleanup ${skillId}` })
       .click();
+    await page.getByRole("dialog", { name: "Restore backup" }).getByRole("button", { name: "Restore", exact: true }).click();
     await expect.poll(() => fileExists(join(sharedSkillDir, "SKILL.md"))).toBe(true);
     await expect(readFile(join(sharedSkillDir, "SKILL.md"), "utf8")).resolves.toBe(sharedContent);
     await expect.poll(() => fileExists(join(opencodeDir, "skills", skillId))).toBe(false);
@@ -8716,6 +8718,7 @@ describe("Electron UI profile switching e2e", () => {
     await brokenHistory.getByRole("button", {
       name: "Restore cleanup cleanup-broken-link"
     }).click();
+    await page.getByRole("dialog", { name: "Restore backup" }).getByRole("button", { name: "Restore", exact: true }).click();
     await expect.poll(async () => (await lstat(brokenDir)).isSymbolicLink()).toBe(true);
     await expect(readlink(brokenDir)).resolves.toBe(join(root, "missing-cleanup-source"));
   }, 35_000);
@@ -11650,13 +11653,13 @@ describe("Electron UI profile switching e2e", () => {
     const memberSwitches = group.getByRole("switch", { name: /Enable the Group to change/ });
     await expect.poll(() => memberSwitches.count()).toBe(2);
     for (const control of await memberSwitches.all()) {
-      expect(await control.getAttribute("aria-checked")).toBe("false");
+      expect(await control.getAttribute("aria-checked")).toBe("true");
       expect(await control.isDisabled()).toBe(true);
     }
     await expect.poll(() => memberSwitches.first().evaluate((item) => {
       const track = item.querySelector('.ui-switch__track')!.getBoundingClientRect();
       const thumb = item.querySelector('.ui-switch__thumb')!.getBoundingClientRect();
-      return Math.abs(thumb.left - track.left - 3);
+      return Math.abs(track.right - thumb.right - 3);
     })).toBeLessThanOrEqual(0.5);
     const captureDir = process.env.AGENTENV_SKILL_GROUP_CAPTURE_DIR;
     if (captureDir) {

@@ -1416,7 +1416,11 @@ try {
     const aligned = await page.locator(".instructions-context").evaluate((context) => {
       const description = context.querySelector(".instructions-detail-description");
       const usage = context.querySelector(".instructions-detail-usage");
-      if (!description || !usage) return false;
+      if (!usage) return false;
+      if (!description) {
+        const box = usage.getBoundingClientRect();
+        return box.width > 0 && box.right <= context.getBoundingClientRect().right + 1;
+      }
       const left = description.getBoundingClientRect();
       const right = usage.getBoundingClientRect();
       return right.left - left.right >= 8 && Math.abs(right.top - left.top) <= 3;

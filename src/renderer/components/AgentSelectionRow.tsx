@@ -14,7 +14,7 @@ export const AgentSelectionRow = ({ id, name, checked, disabled, description, de
     <label className="agent-discovery-choice" htmlFor={inputId}>
       <AgentEndpointIcon target={{ id, name }} size={20} />
       <span className="agent-discovery-copy">
-        <span>{name}</span>
+        <span title={!description ? detail : undefined}>{name}</span>
         {description ? <small title={detail ?? description}>{description}</small> : null}
       </span>
       {profileName ? <span title={profileName} aria-label={profileName}><Layers3 size={14} aria-hidden="true" /></span> : null}

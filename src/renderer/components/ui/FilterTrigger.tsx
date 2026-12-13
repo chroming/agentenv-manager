@@ -12,7 +12,7 @@ export const FilterTrigger = forwardRef<HTMLButtonElement, FilterTriggerProps>(
         label={activeCount > 0 ? `${label}, ${t("{{count}} active filters", { count: activeCount })}` : label}>
         {children}
       </IconButton>
-      {activeCount > 0 ? <span className="ui-filter-popover__indicator" aria-hidden="true" /> : null}
+      {activeCount > 0 ? <span className="ui-filter-popover__indicator" aria-hidden="true">{activeCount}</span> : null}
     </span>;
   }
 );

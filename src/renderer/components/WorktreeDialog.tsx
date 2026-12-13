@@ -79,7 +79,9 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
   const [reviewItems, setReviewItems] = useState<WorktreeReviewItem[]>([]);
   const [disposalMode, setDisposalMode] = useState<WorktreeDisposalMode>("trash");
   const [context, setContext] = useState<{ entry: WorktreeEntry; x: number; y: number; returnFocus: HTMLElement }>();
-  const previews = reviewItems.flatMap((item) => item.preview ? [item.preview] : []);
+  const [approvedTrash, setApprovedTrash] = useState<string[]>([]);
+  const previews = reviewItems.flatMap(({ preview }) =>
+    preview && (!preview.trashIdentityChanged || approvedTrash.includes(preview.previewId)) ? [preview] : []);
   const [selected, setSelected] = useState<WorktreeSelection[]>([]);
   const [results, setResults] = useState<CleanupResult[]>([]);
   const [busy, setBusy] = useState("");
@@ -291,6 +293,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
       manualReviewAvailable: true, cleanupReviewAvailable: false, headNeedsProtection: false
     } }));
     const update = (current: WorktreeReviewItem[]) => retry ? current.map((item) => items.find((next) => next.trashId === item.trashId) ?? item) : [...items];
+    if (!retry) setApprovedTrash([]);
     setError(""); setReviewItems(update); setBusy("preview"); setDisposalMode("permanent"); setView("confirm");
     try {
       for (const [index, record] of records.entries()) {
@@ -397,7 +400,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
     ?? activePreview?.entry.path ?? operationProgress?.path ?? "";
   const elapsedSeconds = Math.floor((operationProgress?.elapsedMs ?? 0) / 1000);
   const elapsedLabel = elapsedSeconds > 0 ? `${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, "0")}${disposalMode === "permanent" ? ` / ${WORKTREE_REMOVAL_TIMEOUT_MS / 60_000}:00` : ""}` : "";
-  const removalCount = previews.length || reviewItems.length;
+  const removalCount = previews.length || (reviewItems.some((item) => item.preview?.trashIdentityChanged) ? 0 : reviewItems.length);
   const removalLabel = disposalMode === "permanent" ? t("Permanently delete {{count}}", { count: removalCount }) : t("Move {{count}} to Trash", { count: removalCount });
   const fileProgress = operationProgress?.fileProgress;
   const fileProgressMessage = fileProgress?.step === "copying"
@@ -568,7 +571,9 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
           </ResourceDisclosureSection>
         </> : null}
         {view === "confirm" ? <>
-          <WorktreeCleanupReview items={reviewItems} mode={disposalMode} busy={Boolean(busy)} onRetry={(item) => item.trashId ? void prepareTrash([{ id: item.trashId, path: item.entry.path }], true) : void prepare([item.entry], "retry")} />
+          <WorktreeCleanupReview approvedTrash={approvedTrash} onApprove={(id, checked) =>
+            setApprovedTrash((current) => checked ? [...current, id] : current.filter((value) => value !== id))}
+            items={reviewItems} mode={disposalMode} busy={Boolean(busy)} onRetry={(item) => item.trashId ? void prepareTrash([{ id: item.trashId, path: item.entry.path }], true) : void prepare([item.entry], "retry")} />
         </> : null}
         {view === "results" ? <>
           {cancelled ? <Notice tone="info">{t("Deletion stopped. Deleted files cannot be restored; remaining contents stay in Worktree Trash.")}</Notice> : null}
@@ -586,7 +591,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
               title={nameFromPath(result.path)} description={<span className="selectable">{result.path}</span>}
               metadata={<CatalogSortMetric kind="size" label={t("Size")} value={result.sizeBytes} />}
               state={<InteractiveStatus size="metadata" statusKind={result.error !== undefined ? "error" : result.timedOut ? "warning" : result.skipped || result.cancelled ? "neutral" : result.verificationWarnings?.length ? "warning" : "success"}
-                label={result.cancelled ? t("Stopped") : result.timedOut ? t("Timed out") : result.skipped ? t("Not run") : result.error !== undefined ? t("Failed") : result.mode === "trash" ? t("Moved to Trash") : result.mode === "permanent" ? t("Deleted") : result.pendingGitCleanup ? t("Registration cleanup pending") : result.verificationWarnings?.length ? t("Removed; needs review") : t("Removed")} />}
+                label={result.cancelled ? t("Stopped") : result.timedOut ? t("Timed out") : result.skipped ? t("Not run") : result.error !== undefined ? t("Failed") : result.pendingGitCleanup ? (result.mode === "trash" ? t("Moved · Git cleanup pending") : t("Deleted · Git cleanup pending")) : result.mode === "trash" ? t("Moved to Trash") : result.mode === "permanent" ? t("Deleted") : result.verificationWarnings?.length ? t("Removed; needs review") : t("Removed")} />}
               actions={result.pendingGitCleanup && result.id ? <IconButton label={t("Retry cleanup")} disabled={Boolean(busy)} onClick={() => void prepareTrash([{ id: result.id!, path: result.path }])}><RotateCcw size={15} /></IconButton> : undefined} />)}
           </AlignedResourceList>
           {successful.some((result) => result.mode === "trash") ? <p>{t("Items in Trash still use disk space until permanently deleted.")}</p> : null}

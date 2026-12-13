@@ -1,12 +1,13 @@
 import { CircleAlert, Clock3, Info, TriangleAlert } from "lucide-react";
 import type { TargetLifecycleStatus } from "../../shared/types";
-import { StatusHint } from "./ui";
+import { StatusHint, TextAction } from "./ui";
 
-export const TargetEnvironmentSummary = ({ lifecycle, lifecycleStatus, profileName, emptyLabel }: {
+export const TargetEnvironmentSummary = ({ lifecycle, lifecycleStatus, profileName, emptyLabel, onConfigure }: {
   lifecycle: string;
   lifecycleStatus?: TargetLifecycleStatus;
   profileName?: string;
   emptyLabel: string;
+  onConfigure?: () => void;
 }) => {
   const exceptional = Boolean(
     lifecycleStatus && lifecycleStatus !== "applied" && lifecycleStatus !== "unmanaged"
@@ -14,7 +15,9 @@ export const TargetEnvironmentSummary = ({ lifecycle, lifecycleStatus, profileNa
   const primary = profileName ?? (exceptional ? lifecycle : emptyLabel);
   return (
     <span className="target-workflow-environment">
-      <span className="target-workflow-profile" title={lifecycle}>{primary}</span>
+      <span className="target-workflow-profile" title={lifecycle}>
+        {onConfigure && !profileName && !exceptional ? <TextAction onClick={onConfigure}>{primary}</TextAction> : primary}
+      </span>
       {profileName && exceptional ? (
       <StatusHint
         label={lifecycle}

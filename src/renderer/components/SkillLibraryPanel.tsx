@@ -35,6 +35,7 @@ import {
   TriangleAlert
 } from "lucide-react";
 import { createPortal } from "react-dom";
+import { SkillRestoreReview } from "./SkillRestoreReview";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useRepositoryImportDraft } from "../hooks/useRepositoryImportDraft";
 import { useSkillCollectionSelection } from "../hooks/useSkillCollectionSelection";
@@ -435,6 +436,8 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
   const [availabilityOperation, setAvailabilityOperation] = useState<SkillAvailabilityInput>();
   const [localPreviewingSkillId, setLocalPreviewingSkillId] = useState<string>();
   const [cleanupDetailsKey, setCleanupDetailsKey] = useState<string>();
+  const [restoreReview, setRestoreReview] = useState<typeof cleanupBackups[number]>();
+  useEffect(() => { if (activeTool !== "discoveries") setRestoreReview(undefined); }, [activeTool]);
   const cleanupHistoryRef = useRef<HTMLElement>(null);
   const sharedArea = useSharedSkillAreaController({
     active: activeTool === "discoveries" && cleanupScope.kind === "shared",
@@ -641,7 +644,7 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
   }, [openAction?.left, openAction?.top, openActionId]);
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") {
+      if (restoreReview || event.key !== "Escape") {
         return;
       }
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
@@ -666,7 +669,7 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [activeTool, githubOperation, onCloseTool, openActionId, repositoryOperationCancelable]);
+  }, [activeTool, githubOperation, onCloseTool, openActionId, repositoryOperationCancelable, restoreReview]);
   useModalDialog({
     open: modalOpen,
     dialogRef: modalDialogRef,
@@ -713,6 +716,7 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
         activeTool !== "import" &&
         !githubOperation &&
         !modalOpen &&
+        !restoreReview &&
         !sharedAreaBehaviorOpen &&
         !target.closest(".library-drawer") &&
         !target.closest(".row-action-popover") &&
@@ -728,6 +732,7 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
     activeTool,
     githubOperation,
     modalOpen,
+    restoreReview,
     onCloseTool,
     openActionId,
     sharedAreaBehaviorOpen
@@ -805,6 +810,8 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
       matchesTarget
     );
   }), skillView.sort, skillUsage);
+  const visibleIds = new Set(filteredSkills.map((skill) => skill.id));
+  const visibleUpdateIds = updateableSkillIds.filter((id) => visibleIds.has(id));
   const toggleActionMenu = (skillId: string, button: HTMLButtonElement) => {
     if (openActionId === skillId) {
       setOpenAction(undefined);
@@ -962,6 +969,7 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
   const sharedMigrationRestorePoints = cleanupBackups.filter(
     (backup) => backup.operation === "retire"
   );
+  const visibleHistory = cleanupScope.kind === "shared" ? sharedMigrationRestorePoints : cleanupBackups;
   const sharedExceptionCount = sharedAreaMode === "profiles-only"
     ? cleanupGroups.length + collectionGroups.length
     : cleanupGroupsByBucket.unmanaged.length +
@@ -1806,11 +1814,11 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
             disabled={updateActivityBusy}
             onClick={() => void onCheckUpdates()}
           />
-          {updateableSkillIds.length > 0 ? (
-            <SkillMaintenanceAction action="update" label={t("Update all skills")}
+          {visibleUpdateIds.length > 0 ? (
+            <SkillMaintenanceAction action="update" count={visibleUpdateIds.length} label={t("Update all skills")}
               busy={previewingAllUpdates}
               disabled={updateActivityBusy}
-              onClick={() => onPreviewAllLibrarySkillUpdates(updateableSkillIds)}
+              onClick={() => onPreviewAllLibrarySkillUpdates(visibleUpdateIds)}
             />
           ) : null}
           <ToolbarOverflowMenu label={t("More Skill actions")} menuLabel={t("Skill actions")} items={[...catalogMenuItems, ...(aiPreferences.enabled("tags") ? [{
@@ -3188,6 +3196,8 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
 
       {activeTool === "discoveries" ? (
         <section className="library-drawer" aria-label={cleanupToolTitle}>
+          {restoreReview && <SkillRestoreReview key={restoreReview.id} backup={restoreReview}
+            onClose={() => setRestoreReview(undefined)} onRestore={onRestoreCleanup} />}
           <SkillManagerDrawerHeader
             title={cleanupToolTitle}
             help={cleanupToolHelp}
@@ -3585,11 +3595,11 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
                 {t("History")}
                 <InfoTip label={t("Every cleanup creates a restorable backup. Restoring returns the affected local copies to their state before cleanup.")} />
               </div>
-              {cleanupBackups.length === 0 ? (
+              {visibleHistory.length === 0 ? (
                 <p className="muted library-empty">{t("No cleanup backups yet.")}</p>
               ) : (
                 <div className="resource-list resource-list--unmanaged cleanup-history-list">
-                  {cleanupBackups.map((backup) => (
+                  {visibleHistory.map((backup) => (
                     <div
                       className="resource-row cleanup-history-row"
                       data-cleanup-operation={backup.operation}
@@ -3607,8 +3617,8 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
                         <PreviewText
                           ariaLabel={t("Full cleanup history details {{id}}", { id: backup.libraryId })}
                           className="cleanup-history-details"
-                          displayText={`${t(backup.operation === "remove" ? "Removal" : backup.operation === "retire" ? "Shared folder migration" : backup.operation === "update" ? "Update" : backup.operation === "merge" ? "Merge" : "Cleanup")} · ${t("{{count}} locations", { count: backup.locationCount })} · ${formatDate(backup.createdAt)}`}
-                          text={`${t(backup.operation === "remove" ? "Removal" : backup.operation === "retire" ? "Shared folder migration" : backup.operation === "update" ? "Update" : backup.operation === "merge" ? "Merge" : "Cleanup")} · ${t("{{count}} locations", { count: backup.locationCount })} · ${formatDate(backup.createdAt)}`}
+                          displayText={`${t(backup.operation === "remove" ? "Removal" : backup.operation === "retire" ? "Shared folder migration" : backup.operation === "update" ? "Update" : backup.operation === "merge" ? "Merge" : "Cleanup")} · ${backup.locationCount ? `${t(backup.locationCount === 1 ? "1 location" : "{{count}} locations", { count: backup.locationCount })} · ` : ""}${formatDate(backup.createdAt)}`}
+                          text={`${t(backup.operation === "remove" ? "Removal" : backup.operation === "retire" ? "Shared folder migration" : backup.operation === "update" ? "Update" : backup.operation === "merge" ? "Merge" : "Cleanup")} · ${backup.locationCount ? `${t(backup.locationCount === 1 ? "1 location" : "{{count}} locations", { count: backup.locationCount })} · ` : ""}${formatDate(backup.createdAt)}`}
                         />
                       </div>
                       <div className="cleanup-group-actions">
@@ -3618,7 +3628,7 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
                           icon={<RotateCcw size={14} aria-hidden="true" />}
                           aria-label={t("Restore cleanup {{id}}", { id: backup.libraryId })}
                           disabled={Boolean(automaticCleanupKey)}
-                          onClick={() => onRestoreCleanup(backup.id)}
+                          onClick={() => setRestoreReview(backup)}
                         >
                           {t("Restore")}
                         </Button>

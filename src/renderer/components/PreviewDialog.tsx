@@ -335,7 +335,7 @@ export const PreviewDialog = ({
             count: blockedItems.length
           })
       : status === "review"
-        ? t("Choose what to do with {{count}} protected Agent resources before Apply.", {
+        ? t("Apply will make the changes shown below, including changes to {{count}} protected resources.", {
             count: reviewItems.length
           })
         : isNoOp
@@ -540,7 +540,7 @@ export const PreviewDialog = ({
               <span className="apply-preview-shared-boundary__copy">
                 <strong>{t("Shared copies prevent Profile control")}</strong>
                 <small>{t(
-                  "Move these Skills after preview and backup so the Profile can control whether they are on or off."
+                  "Apply leaves these shared copies unchanged. Review them separately to control them with Profiles."
                 )}</small>
                 {sharedSkillPaths.length > 0 ? (
                   <OverflowTooltip

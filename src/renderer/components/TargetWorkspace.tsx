@@ -606,7 +606,8 @@ export const TargetWorkspace = ({
                   lifecycleStatus={state?.lifecycleStatus}
                   lifecycle={t(state?.lifecycleStatus ? lifecycleLabel[state.lifecycleStatus] : isManaged ? "Managed by AgentEnv" : "Not managed")}
                   profileName={state?.activeProfileName}
-                  emptyLabel={t("Not configured")}
+                  emptyLabel={t(target.health.canWrite ? "Configure" : "Not configured")}
+                  onConfigure={target.health.canWrite ? () => onConfigure(target.id) : undefined}
                 />
                 {reorderMode ? (
                   <IconButton

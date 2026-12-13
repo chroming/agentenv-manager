@@ -413,19 +413,21 @@ export const createSkillCleanupBackupStore = ({
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   };
 
-  const previewCleanupBackup = async (id: string): Promise<ManagedBackupFile[]> => {
+  const previewCleanupBackup = async (id: string, includeRestoreScope = false): Promise<ManagedBackupFile[]> => {
     const { manifest } = await readCleanupBackup(id);
-    return manifest.entries
-      .filter(
-        (entry) =>
-          !entry.sourcePath.endsWith(".agentenv-owner.json") &&
-          !pathsEqual(dirname(entry.sourcePath), paths.targetStatesDir)
-      )
-      .map((entry) => ({
-        kind: "directory" as const,
-        path: entry.sourcePath,
-        state: "saved" as const
-      }));
+    if (!includeRestoreScope) {
+      return manifest.entries.filter((entry) =>
+        !entry.sourcePath.endsWith(".agentenv-owner.json") &&
+        !pathsEqual(dirname(entry.sourcePath), paths.targetStatesDir)
+      ).map((entry) => ({ kind: "directory", path: entry.sourcePath, state: "saved" }));
+    }
+    // Match rollback, including paths that were absent before the operation.
+    const backup = await cleanupBackupAsManagedBackup(manifest);
+    return backup.entries.map((entry) => ({
+      kind: entry.kind === "file" || entry.linkType === "file" ? "file" : "directory",
+      path: entry.sourcePath,
+      state: entry.missing ? "missing" : "saved"
+    }));
   };
 
   const cleanupBackupAsManagedBackup = async (

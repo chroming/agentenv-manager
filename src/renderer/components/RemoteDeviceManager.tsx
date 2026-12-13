@@ -407,7 +407,8 @@ export const RemoteDeviceManager = forwardRef<RemoteDeviceManagerHandle, RemoteD
                       lifecycleStatus={state?.lifecycleStatus}
                       lifecycle={state?.lifecycleStatus ? remoteLifecycleLabel(state.lifecycleStatus, t) : t("Not managed")}
                       profileName={state?.activeProfileName}
-                      emptyLabel={t("Not configured")}
+                      emptyLabel={t(available ? "Configure" : "Not configured")}
+                      onConfigure={available ? () => onOpenProfile(endpoint.id) : undefined}
                     />
                     </span>
                     <span className="remote-agent-row__action" />

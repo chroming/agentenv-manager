@@ -604,14 +604,16 @@ button.ui-interactive-status.is-interactive:hover:not(:disabled) {
 
 .ui-filter-popover__indicator {
   background: var(--accent);
-  border: 2px solid var(--surface);
   border-radius: 50%;
-  height: 8px;
+  color: var(--surface);
+  font-size: var(--font-size-caption);
+  line-height: 15px;
   pointer-events: none;
   position: absolute;
-  right: 2px;
-  top: 2px;
-  width: 8px;
+  right: -4px;
+  top: 0;
+  text-align: center;
+  min-width: 15px;
 }
 
 .ui-filter-popover__panel {

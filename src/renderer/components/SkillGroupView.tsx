@@ -196,10 +196,10 @@ export const SkillGroupView = ({
             </div>
           </CatalogFilters>
           </>} actions={<>
-          {onCheckUpdates ? <SkillMaintenanceAction action="check" busy={checkingGroup === "all"}
+          {onCheckUpdates ? <SkillMaintenanceAction action="check" scope="groups" count={visibleCheckIds.length} busy={checkingGroup === "all"}
             disabled={Boolean(updateActivity) || visibleCheckIds.length === 0}
             onClick={() => void checkGroup("all", visibleCheckIds)} /> : null}
-          {visibleUpdateIds.length > 0 && onPreviewUpdates ? <SkillMaintenanceAction action="update"
+          {visibleUpdateIds.length > 0 && onPreviewUpdates ? <SkillMaintenanceAction action="update" count={visibleUpdateIds.length}
             disabled={Boolean(updateActivity)}
             busy={updateActivity?.kind === "preview-skills"}
             onClick={() => void onPreviewUpdates(visibleUpdateIds)} /> : null}

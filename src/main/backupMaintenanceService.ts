@@ -26,7 +26,7 @@ export interface BackupMaintenanceServiceOptions {
 
 export interface BackupMaintenanceService {
   listInventory(): Promise<ManagedBackupInventory>;
-  previewBackup(input: DeleteManagedBackupInput): Promise<ManagedBackupPreview>;
+  previewBackup(input: import("../shared/types").ManagedBackupPreviewInput): Promise<ManagedBackupPreview>;
   deleteBackup(input: DeleteManagedBackupInput): Promise<{ deletedCount: number; freedBytes: number; freedBytesIncomplete?: boolean }>;
   cleanup(scope?: "recovery" | "deleted"): Promise<ManagedBackupCleanupResult>;
 }
@@ -384,7 +384,7 @@ export const createBackupMaintenanceService = (
   };
 
   const previewBackup = async (
-    input: DeleteManagedBackupInput
+    input: import("../shared/types").ManagedBackupPreviewInput
   ): Promise<ManagedBackupPreview> => {
     if (input.kind === "worktree-recovery") return previewWorktreeRecoveryBackup(paths.appDataRoot, input.id);
     let files: ManagedBackupFile[];
@@ -404,7 +404,8 @@ export const createBackupMaintenanceService = (
       const restored = await readRestoredCleanupBackups(paths, input.id);
       files = restored.find((backup) => backup.id === input.id)?.files ?? [];
     } else {
-      files = await skillLibraryStore.previewCleanupBackup(input.id);
+      files = input.includeRestoreScope ? await skillLibraryStore.previewCleanupBackup(input.id, true)
+        : await skillLibraryStore.previewCleanupBackup(input.id);
     }
     return { id: input.id, kind: input.kind, files };
   };

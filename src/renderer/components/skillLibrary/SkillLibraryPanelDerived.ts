@@ -20,7 +20,7 @@ export const buildSkillLibraryLookups = (
     librarySkills.filter((skill) => skill.globallyEnabled !== false).map((skill) => skill.id)
   );
   const updateableSkillIds = skillUpdates
-    .filter((update) => update.updateAvailable && !update.error)
+    .filter((update) => update.updateAvailable && !update.error && update.sourceStatus !== "removed")
     .filter((update) => enabledSkillIds.has(update.id))
     .filter((update) => skillsById.get(update.id)?.updatePolicy === "tracked")
     .map((update) => update.id);

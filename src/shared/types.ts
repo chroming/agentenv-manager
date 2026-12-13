@@ -339,7 +339,7 @@ export interface AgentEnvApi {
   cancelProfileComparison(runId: string): Promise<OneShotEvaluationRun>;
   listBackups(): Promise<BackupSummary[]>;
   listManagedBackups(): Promise<ManagedBackupInventory>;
-  previewManagedBackup(input: DeleteManagedBackupInput): Promise<ManagedBackupPreview>;
+  previewManagedBackup(input: ManagedBackupPreviewInput): Promise<ManagedBackupPreview>;
   deleteManagedBackup(input: DeleteManagedBackupInput): Promise<ManagedBackupDeleteResult>;
   cleanupManagedBackups(scope?: "recovery" | "deleted"): Promise<ManagedBackupCleanupResult>;
   previewRollback(backupId: string): Promise<RollbackPreview>;
@@ -1773,6 +1773,8 @@ export interface DeleteManagedBackupInput {
   id: string;
   kind: ManagedBackupKind;
 }
+
+export type ManagedBackupPreviewInput = DeleteManagedBackupInput & { includeRestoreScope?: boolean };
 
 export interface ManagedBackupFile {
   kind?: "directory" | "file";

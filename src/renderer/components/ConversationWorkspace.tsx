@@ -2213,7 +2213,7 @@ export const ConversationWorkspace = ({
           >
             <DialogHeader
               title={t("Continue in {{name}}", { name: review.targetName })}
-              description={t("The target opens an idle session. The copied handoff prompt is not sent until you paste it.")}
+              description={review.mode === "clipboard" ? t("Paste the copied prompt in the new session when ready.") : undefined}
             />
             <DialogBody className="conversation-review-body">
               <div className="conversation-review-destination">
@@ -2227,7 +2227,7 @@ export const ConversationWorkspace = ({
                 </span>
                 <span className="conversation-review-destination__copy">
                   <strong>{review.targetName}</strong>
-                  <small>{reviewModeLabel}</small>
+                  {review.mode !== "clipboard" ? <small>{reviewModeLabel}</small> : null}
                 </span>
                 <span className="conversation-review-count">
                   {t("{{portable}} of {{total}} messages", {

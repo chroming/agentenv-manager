@@ -106,7 +106,7 @@
   white-space: nowrap;
 }
 
-.profile-skill-state {
+.profile-skill-state:not(.ui-interactive-status) {
   color: var(--muted);
   display: block;
   max-width: 96px;
@@ -121,10 +121,6 @@
 
 .profile-skill-state.ui-interactive-status {
   max-width: 100%;
-}
-
-.profile-skill-state .ui-interactive-status__icon {
-  transform: translateY(1.5px);
 }
 
 .profile-skill-state.is-error {

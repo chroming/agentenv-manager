@@ -23,8 +23,8 @@
 }
 
 .skill-group-members {
-  --resource-row-actions-compact: 38px;
-  --resource-row-state-track: 150px;
+  --resource-row-actions-compact: var(--skill-action-width);
+  --resource-row-state-track: calc(var(--skill-status-width) - var(--space-2));
 }
 
 .skill-group-member-button {

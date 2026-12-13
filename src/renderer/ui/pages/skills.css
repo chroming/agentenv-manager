@@ -1,5 +1,7 @@
 /* Skills owns table density and responds to its actual content width. */
 .skill-library-panel {
+  --skill-status-width: 154px;
+  --skill-action-width: 34px;
   box-shadow: none;
   display: grid;
   container-name: skill-library;
@@ -34,8 +36,8 @@
     minmax(220px, 1.2fr)
     minmax(100px, 0.65fr)
     minmax(140px, 0.85fr)
-    minmax(154px, 190px)
-    34px;
+    var(--skill-status-width)
+    var(--skill-action-width);
   border: 0;
   border-radius: 0;
   display: grid;
@@ -352,8 +354,8 @@
       minmax(210px, 1.4fr)
       minmax(72px, 0.6fr)
       minmax(80px, 0.7fr)
-      minmax(126px, 154px)
-      32px;
+      var(--skill-status-width)
+      var(--skill-action-width);
   }
 
   .skill-library-panel .library-table__head,
@@ -415,7 +417,7 @@
   --skill-source-column: 2;
   --skill-status-column: 3;
   --skill-action-column: 4;
-  --skill-library-columns: minmax(210px, 1.2fr) minmax(130px, 0.85fr) minmax(126px, 170px) 32px;
+  --skill-library-columns: minmax(210px, 1.2fr) minmax(130px, 0.85fr) var(--skill-status-width) var(--skill-action-width);
 }
 
 .cleanup-review-dialog {

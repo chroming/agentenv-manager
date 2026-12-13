@@ -5,12 +5,13 @@ import { useI18n } from "../i18n";
 import type { WorktreeReviewItem } from "../worktreePreparation";
 import type { WorktreeDisposalMode } from "../../shared/worktrees";
 import { worktreeName } from "../worktreeSort";
-import { AlignedResourceList, CatalogSortMetric, DetailList, DiagnosticMessage, IconButton, InteractiveStatus, Notice, ResourceRow } from "./ui";
+import { AlignedResourceList, CatalogSortMetric, ChoiceInput, DetailList, DiagnosticMessage, IconButton, InteractiveStatus, Notice, PathListPreview, ResourceRow } from "./ui";
 
 const sumSizes = (values: Array<number | undefined>) => values.some((value) => value === undefined)
   ? undefined : values.reduce<number>((sum, value) => sum + value!, 0);
 
-export function WorktreeCleanupReview({ items, mode, busy, onRetry }: {
+export function WorktreeCleanupReview({ items, mode, busy, onRetry, approvedTrash, onApprove }: {
+  approvedTrash: string[]; onApprove(id: string, checked: boolean): void;
   items: WorktreeReviewItem[]; mode?: WorktreeDisposalMode; busy: boolean; onRetry(item: WorktreeReviewItem): void;
 }) {
   const { t } = useI18n();
@@ -56,8 +57,8 @@ export function WorktreeCleanupReview({ items, mode, busy, onRetry }: {
     <AlignedResourceList actionTrack="compact" className="worktree-dialog__entries">
       {items.map((item) => <Fragment key={item.trashId ?? `${item.entry.commonDir}\0${item.entry.path}`}>
         <ResourceRow density="compact" appearance="plain" icon={<FolderGit2 size={16} />}
-          title={worktreeName(item.entry.path)} description={<span className="selectable" title={item.trashId ? item.preview?.entry.path ?? item.entry.path : item.entry.path}>{item.trashId ? item.preview?.entry.path ?? item.entry.path : item.entry.path}</span>}
-          metadata={item.preview ? <span className="worktree-dialog__metrics">
+          title={worktreeName(item.entry.path)} description={item.preview?.trashIdentityChanged ? undefined : <span className="selectable" title={item.trashId ? item.preview?.entry.path ?? item.entry.path : item.entry.path}>{item.trashId ? item.preview?.entry.path ?? item.entry.path : item.entry.path}</span>}
+          metadata={item.preview && !item.preview.trashIdentityChanged ? <span className="worktree-dialog__metrics">
             <CatalogSortMetric dateOnly kind="date" label={t("Last modified")} value={item.entry.modifiedAt}
               detail={t("Latest file modification time, excluding .git. Includes ignored files; not the last commit time.")} />
             <CatalogSortMetric kind="size" label={t("Size")} value={item.entry.sizeBytes} />
@@ -66,8 +67,12 @@ export function WorktreeCleanupReview({ items, mode, busy, onRetry }: {
             statusKind={item.error ? "error" : item.preview?.trashIdentityChanged ? "warning" : "neutral"}
             label={item.error ? t("Could not prepare") : !item.preview ? t("Checking...")
               : item.preview.trashIdentityChanged ? t("Needs review") : mode ? t("Ready") : t(item.preview.backupRequired ? "Recovery copy required" : "No local changes")} />}
-          actions={item.error ? <IconButton label={t("Retry review of {{name}}", { name: worktreeName(item.entry.path) })}
+          actions={item.preview?.trashIdentityChanged ? <ChoiceInput type="checkbox" alignment="flush"
+            aria-label={t("Include {{name}} in permanent deletion", { name: worktreeName(item.entry.path) })}
+            disabled={busy} checked={approvedTrash.includes(item.preview.previewId)}
+            onChange={(event) => onApprove(item.preview!.previewId, event.currentTarget.checked)} /> : item.error ? <IconButton label={t("Retry review of {{name}}", { name: worktreeName(item.entry.path) })}
             variant="ghost" disabled={busy} onClick={() => onRetry(item)}><RotateCcw size={15} /></IconButton> : undefined} />
+        {item.preview?.trashIdentityChanged ? <PathListPreview paths={[item.preview.entry.path]} /> : null}
         {item.error ? <Notice tone="danger" icon={<AlertTriangle size={15} />} role="alert">
           <DiagnosticMessage message={t(item.error)} />
         </Notice> : null}

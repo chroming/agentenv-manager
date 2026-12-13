@@ -75,6 +75,8 @@ describe("Worktrees desktop workflow", () => {
     const confirm = page.getByRole("dialog", { name: t("Permanently delete Worktrees?"), exact: true });
     await confirm.getByText(t("Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.")).waitFor();
     await confirm.getByText(moved.retainedPath!, { exact: true }).waitFor();
+    expect(await confirm.getByRole("checkbox").isChecked()).toBe(false);
+    await confirm.getByRole("checkbox").check();
     expect(await readFile(journalPath, "utf8")).toBe(recorded);
     expect(await readFile(join(moved.retainedPath!, "README.md"), "utf8")).toBe("Preserve the main repository\n");
     const captures = "/tmp/agentenv-trash-identity-review"; await mkdir(captures, { recursive: true });

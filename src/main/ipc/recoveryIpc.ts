@@ -34,7 +34,8 @@ export const registerRecoveryIpc = (
   diagnosticHandle("backups:list", async () => (await backupStore.listBackups()).filter((backup) => backup.operation !== "conversation-delete"));
   diagnosticHandle("backups:list-managed", () => backupMaintenanceService.listInventory());
   diagnosticHandle("backups:preview-managed", (_event, input: unknown) =>
-    backupMaintenanceService.previewBackup(parseManagedBackupInput(input))
+    backupMaintenanceService.previewBackup({ ...parseManagedBackupInput(input),
+      ...((input as { includeRestoreScope?: unknown }).includeRestoreScope === true ? { includeRestoreScope: true } : {}) })
   );
   handleMutation("backups:delete-managed", (_event, input: unknown) =>
     backupMaintenanceService.deleteBackup(parseManagedBackupInput(input))

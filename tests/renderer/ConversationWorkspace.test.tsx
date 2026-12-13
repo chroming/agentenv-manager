@@ -867,9 +867,7 @@ describe("ConversationWorkspace", () => {
       "Sensitive-looking values will be redacted before transfer"
     )).toBeInTheDocument();
     expect(within(dialog).getByText("Handoff file")).toBeInTheDocument();
-    expect(within(dialog).getByText(
-      "The target opens an idle session. The copied handoff prompt is not sent until you paste it."
-    )).toBeInTheDocument();
+    expect(within(dialog).queryByText(/paste the copied prompt/i)).not.toBeInTheDocument();
     expect(within(dialog).getByText("Working directory")).toBeInTheDocument();
     expect(within(dialog).getByText("/work/project")).toBeInTheDocument();
     expect(within(dialog).getByText("Preserved")).toBeInTheDocument();

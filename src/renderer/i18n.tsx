@@ -6046,6 +6046,21 @@ Object.assign(zhTW, {
   "Copy Trash location": "複製資源回收筒存放路徑"
 });
 Object.assign(zhCN, {
+  "Include {{name}} in permanent deletion": "同时永久删除 {{name}}",
+  "Deleted · Git cleanup pending": "已删除 · Git 登记待清理",
+  "Moved · Git cleanup pending": "已移入 · Git 登记待清理",
+  "Apply leaves these shared copies unchanged. Review them separately to control them with Profiles.": "本次应用不会更改这些共享副本。要通过 Profile 控制它们，请单独检查。",
+  "Incomplete restore preview": "无法完整列出恢复范围，请重新预览。",
+  "Remove if present": "如存在则移除",
+  "Restore from backup": "从备份恢复",
+  "Apply will make the changes shown below, including changes to {{count}} protected resources.": "应用后将执行以下变更，涉及 {{count}} 项受保护的资源。",
+  "Shared · {{count}} Agents": "{{count}} 个 Agent 共享",
+  "Review {{count}} updates in current results": "预览当前结果中的 {{count}} 项更新",
+  "Check {{count}} Skills in visible groups": "检查当前分组中的 {{count}} 个 Skill",
+  "1 Skill": "1 个 Skill",
+  "1 location": "1 个位置",
+  "Paste the copied prompt in the new session when ready.": "在新会话中粘贴已复制的提示词即可续接。",
+  "Feature preferences are saved. Configure a service to run AI requests.": "开关仅控制可用功能。配置服务后才能手动发起 AI 请求。",
   "Checking usage. Live links update immediately.": "正在检查使用情况。实时链接会立即生效。",
   "Some usage information is unavailable. Live links update immediately.": "部分使用情况暂时不可用。实时链接会立即生效。",
   "Only verified, unchanged Agent copies will be updated.": "只更新已验证且未被外部修改的 Agent 副本。",
@@ -6060,6 +6075,21 @@ Object.assign(zhCN, {
   "Some additional history files could not be checked. Only the listed files will be deleted.": "部分附属历史文件暂时无法检查。只删除列表中列出的文件。"
 });
 Object.assign(zhTW, {
+  "Include {{name}} in permanent deletion": "一併永久刪除 {{name}}",
+  "Deleted · Git cleanup pending": "已刪除 · Git 登記待清理",
+  "Moved · Git cleanup pending": "已移入 · Git 登記待清理",
+  "Apply leaves these shared copies unchanged. Review them separately to control them with Profiles.": "本次套用不會更動這些共用副本。若要透過 Profile 控制它們，請另行檢查。",
+  "Incomplete restore preview": "無法完整列出還原範圍，請重新預覽。",
+  "Remove if present": "若存在則移除",
+  "Restore from backup": "從備份還原",
+  "Apply will make the changes shown below, including changes to {{count}} protected resources.": "套用後將執行以下變更，涉及 {{count}} 項受保護的資源。",
+  "Shared · {{count}} Agents": "{{count}} 個 Agent 共用",
+  "Review {{count}} updates in current results": "預覽目前結果中的 {{count}} 項更新",
+  "Check {{count}} Skills in visible groups": "檢查目前群組中的 {{count}} 個 Skill",
+  "1 Skill": "1 個 Skill",
+  "1 location": "1 個位置",
+  "Paste the copied prompt in the new session when ready.": "在新對話中貼上已複製的提示詞即可接續。",
+  "Feature preferences are saved. Configure a service to run AI requests.": "開關僅控制可用功能。設定服務後才能手動發出 AI 請求。",
   "Checking usage. Live links update immediately.": "正在檢查使用情況。即時連結會立即生效。",
   "Some usage information is unavailable. Live links update immediately.": "部分使用情況暫時無法取得。即時連結會立即生效。",
   "Only verified, unchanged Agent copies will be updated.": "僅更新已驗證且未被外部修改的 Agent 副本。",

@@ -216,7 +216,7 @@
 }
 
 .target-health-status--ready::before {
-  background: var(--success);
+  content: none;
 }
 
 .target-health-status--needs-setup {

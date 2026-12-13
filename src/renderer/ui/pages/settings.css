@@ -242,8 +242,6 @@
 
 .agent-discovery-list {
   align-content: start;
-  border-bottom: 1px solid var(--border);
-  border-top: 1px solid var(--border);
   display: grid;
   max-height: 292px;
   overflow-y: auto;

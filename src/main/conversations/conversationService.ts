@@ -500,9 +500,6 @@ export const createConversationService = async (options: {
         ...(secretWarnings.length > 0
           ? ["Sensitive-looking values will be redacted before transfer"]
           : []),
-        ...(mode === "clipboard"
-          ? [`${target.name} cannot receive context automatically; paste will be required`]
-          : []),
         ...(conversation.workspacePath && workspacePreservation === "best-effort"
           ? [`${target.name} may not open the original working directory automatically`]
           : [])
@@ -520,7 +517,7 @@ export const createConversationService = async (options: {
         omittedMessageCount: rendered.omittedMessageCount,
         sensitiveValuesRedacted: secretWarnings.length > 0,
         warnings,
-        requiresReview: warnings.length > 0
+        requiresReview: mode === "clipboard" || warnings.length > 0
       };
       pending.set(previewId, {
         preview,

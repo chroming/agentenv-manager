@@ -733,8 +733,8 @@ describe("Conversations desktop workflow", () => {
     });
     await continuationReview.waitFor({ state: "visible" });
     await expectTopmost(continuationReview);
-    await continuationReview.getByText("Paste prompt", { exact: true }).waitFor();
-    await continuationReview.getByText("Needs attention", { exact: true }).waitFor();
+    await continuationReview.getByText("Paste the copied prompt in the new session when ready.").waitFor();
+    expect(await continuationReview.getByText("Needs attention", { exact: true }).count()).toBe(0);
     await continuationReview.getByText(releaseWorkspace, { exact: true }).waitFor();
     await continuationReview.getByText("Preserved", { exact: true }).waitFor();
     await expectInViewport(

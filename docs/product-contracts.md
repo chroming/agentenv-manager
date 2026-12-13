@@ -442,6 +442,9 @@ not deletion targets. Storage identity and restore state are rechecked at commit
 Persisted device/inode values are evidence of an earlier directory, not perpetual
 deletion authority. A changed identity at a still-direct, journal-confined Trash
 path remains visible and opens a fresh warning preview of that current path.
+It starts unchecked even in Empty Trash. Only explicit selection for that preview
+includes the changed folder in the destructive action; other verified folders
+remain independently actionable. A retry never inherits a previous selection.
 Preview changes no record or contents. Explicit confirmation binds the current
 device/inode and journal content; another replacement or journal change requires
 another review. This renewed grant permits deleting only that retained folder,
@@ -1215,6 +1218,8 @@ the only operations in this workspace that may mutate source history.
 - The ordinary path is one explicit destination choice followed by direct launch. Review is
   required only when content exceeds the adapter's safe delivery boundary, referenced content is
   unavailable, sensitive text is detected, or the target cannot receive context automatically.
+  Manual paste requires confirmation but is not itself a warning. Redaction, truncation
+  and working-directory limitations remain visible warnings.
 - Context MUST NOT be placed in command-line arguments or copied wholesale to the clipboard.
   Every cross-Agent continuation first writes the reviewed context to an app-owned mode-`0600`
   handoff file, copies a short prompt that names that file and the original title, and opens the
@@ -2359,6 +2364,8 @@ Status: shared transient success, persistent error, background progress, GitHub 
   pending, and recovery cases, not only empty Configure rows.
 - Skills uses two permanent control rows: the three view tabs and Import; then one shared search/filter/maintenance toolbar. Skill list, By source, and Groups MUST NOT add a separate status-tab strip or inline filter form. A single FilterPopover owns all applicable refinements; a quiet dot signals active filters, and the trigger tooltip/panel exposes the scope. Clear filters clears all refinements, not the search or sort. Enabled remains the list default and Monitored remains the source default. Local Skills, Refresh, AI tags, source Merge, and group creation remain directly reachable through the catalog overflow menu; merge confirmation and exit appear only during explicit selection.
 - Check updates is an icon-only read operation with local busy feedback. Update all retains text, appears only for a nonempty eligible set, and opens a preview rather than mutating data. Skill list, By source, and Groups share this command grammar. Source filters do not change the execution scope of Check monitored. Update available and Check failed remain interactive statuses that open review or failure details; source checking, monitoring, rename, and other row-specific commands remain in the row menu.
+- Update all previews eligible members of the current search and filter results, regardless of expansion or scrolling. Checking monitored sources remains independent of that filter. Group checks cover members of visible groups.
+- Shared Skills history lists shared migrations, not unrelated Library changes. History restore lists saved and previously absent paths separately before confirmation. Cancelling the review never invokes rollback. The immediate Undo of a just-completed operation remains separate.
 - Catalog geometry evidence must cover 920/1180/1440 widths, English and Chinese, all three projections, populated update/group states, and open filters. Opening filters must not move the list, and closing with Escape restores trigger focus. Parent page styles may arrange shared controls but cannot redefine their geometry or create a third toolbar.
 - A newly discovered source candidate MAY be ignored without importing or hiding it. Ignore identity is the normalized source record plus its source-relative path, never the Skill name, so an identically named Skill in another source is unaffected. Ignored candidates remain visible as `Ignored`, are excluded from source change counts and bulk actions, and expose an explicit `Unignore` action that returns them to `New` without importing files. `Add` is available only after that state transition. Source merges preserve and remap ignored relative paths into the merged scope.
 - Update previews render the complete reviewed Skill file index immediately and mark added, removed, replaced, and unchanged paths without hiding context. A changed descendant marks its ancestor directories while fixed tree columns keep file and directory labels aligned. A multi-file preview mounts only the initially open diff and lazily renders other changed files when expanded; it MUST NOT synchronously syntax-highlight every changed file before the dialog becomes usable.

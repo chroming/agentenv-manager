@@ -164,7 +164,7 @@ describe("WorktreeDialog", () => {
     expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
     fireEvent.click(confirm);
     const results = await screen.findByRole("dialog", { name: "Cleanup results" });
-    await within(results).findByText(mode === "trash" ? "Moved to Trash" : "Deleted", { exact: true });
+    await within(results).findByText(mode === "trash" ? "Moved · Git cleanup pending" : "Deleted · Git cleanup pending", { exact: true });
     expect(within(results).queryByText("Registration cleanup pending", { exact: true })).not.toBeInTheDocument();
     expect(within(results).getByRole("button", { name: "Retry cleanup" })).toBeEnabled();
   });
@@ -235,6 +235,26 @@ describe("WorktreeDialog", () => {
     expect(screen.getByText(clean.path)).toBeInTheDocument();
   });
 
+  it("empties verified folders without implicitly approving changed siblings", async () => {
+    const api = installApi();
+    api.listWorktreeRecovery.mockResolvedValue({ records: [clean, dirty].map((entry, index) => ({
+      id: String(index), mode: "trash", path: entry.path, status: "removed", createdAt: inventory.scannedAt
+    })), issues: [] });
+    api.previewWorktreeTrashDeletion.mockImplementation(async (id) => ({
+      ...preparedPreview(id === "0" ? clean : dirty), mode: "permanent", previewId: id, trashIdentityChanged: id === "1"
+    }));
+    api.removeWorktree.mockResolvedValue({ id: "0", mode: "permanent", path: clean.path, status: "removed" });
+    render(<WorktreeWorkspace />);
+    await screen.findByText(clean.path);
+    fireEvent.click(screen.getByRole("button", { name: "Worktree Trash" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Empty Trash..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Permanently delete Worktrees?" });
+    expect(await within(dialog).findByRole("checkbox")).not.toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Permanently delete 1" }));
+    await screen.findByText("Deleted");
+    expect(api.removeWorktree).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ previewId: "0" }), expect.any(String));
+  });
+
   it("retains ready Trash siblings when one preview fails and retries only that record", async () => {
     const api = installApi();
     api.listWorktreeRecovery.mockResolvedValue({ records: [clean, dirty].map((entry, index) => ({ id: `trash-${index}`, mode: "trash", path: entry.path, status: "removed", createdAt: inventory.scannedAt })), issues: [] });
@@ -296,6 +316,8 @@ describe("WorktreeDialog", () => {
     expect(await within(confirm).findByText("Trash folder identity changed. Review the current retained path before deleting. Original folders and Git metadata will not be changed.")).toBeInTheDocument();
     expect(within(confirm).getByText(retainedPath)).toBeInTheDocument();
     expect(within(confirm).getByText("Needs review")).toBeInTheDocument();
+    expect(within(confirm).getByRole("button", { name: "Permanently delete 0" })).toBeDisabled();
+    fireEvent.click(within(confirm).getByRole("checkbox"));
     const remove = within(confirm).getByRole("button", { name: "Permanently delete 1" });
     await waitFor(() => expect(remove).toBeEnabled());
     expect(api.removeWorktree).not.toHaveBeenCalled();

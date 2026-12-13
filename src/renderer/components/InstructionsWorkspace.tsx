@@ -92,6 +92,9 @@ export const InstructionsWorkspace = ({
       .some((value) => value.toLocaleLowerCase().includes(normalized)));
   }, [blocks, query, view.sort, view.usageFilter]);
   const selected = blocks.find((block) => block.id === selectedId) ?? visible[0];
+  const description = selected?.name.endsWith(" instructions") &&
+    selected.description === `Reusable instructions for ${selected.name.slice(0, -" instructions".length)}`
+    ? undefined : selected?.description;
   const contextBlock = blocks.find((block) => block.id === contextMenu?.blockId);
 
   useLayoutEffect(() => {
@@ -249,12 +252,12 @@ export const InstructionsWorkspace = ({
               <InspectorHeader
                 icon={<ResourceIcon iconKey={selected.iconKey ?? "file"} size={18} />}
                 title={selected.name}
-                description={selected.description || selected.usedByProfiles?.length ? (
+                description={description || selected.usedByProfiles?.length ? (
                   <span className="instructions-context">
-                    {selected.description ? (
+                    {description ? (
                       <OverflowTooltip
                         className="instructions-detail-description"
-                        text={selected.description}
+                        text={description}
                       />
                     ) : null}
                     {(selected.usedByProfiles?.length ?? 0) > 0 ? (

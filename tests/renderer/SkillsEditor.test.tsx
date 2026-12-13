@@ -145,7 +145,7 @@ describe("SkillsEditor v2", () => {
     expect(within(group).queryByText("Manual Group")).not.toBeInTheDocument();
     expect(within(group).getByTitle("Group off")).toHaveTextContent("0/2");
     expect(screen.getByRole("switch", { name: "Enable the Group to change Code Review" }))
-      .toHaveAttribute("aria-checked", "false");
+      .toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("switch", { name: "Enable the Group to change Docs" }))
       .toHaveAttribute("aria-checked", "false");
     expect(screen.getAllByRole("switch", { name: /Enable the Group/ }).every((control) => control.hasAttribute("disabled")))

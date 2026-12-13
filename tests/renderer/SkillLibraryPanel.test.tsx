@@ -231,6 +231,20 @@ describe("SkillLibraryPanel", () => {
     expect(container.querySelector(".library-table__head")!.children).toHaveLength(5);
   });
 
+  it("previews updates only for matching Skills", () => {
+    const preview = vi.fn();
+    const skills = ["alpha", "beta"].map((id) => ({ id, name: id, description: id,
+      path: "/tmp/library/" + id, sourceType: "local", updatePolicy: "tracked", contentHash: id }));
+    render(<SkillLibraryPanel model={{
+      status: {}, catalog: { librarySkills: skills, skillUsage: {}, skillUpdates: skills.map((skill) => ({ ...skill, updateAvailable: true })) },
+      sources: { sourceGroups: [], libraryMode: "skills" }, cleanup: { skillInventory: [], cleanupBackups: [] },
+      updates: {}, workspace: {}, view: { viewState: { ...defaultSkillLibraryViewState, search: "beta" } }
+    } as never} actions={{ navigation: { onViewStateChange: vi.fn() }, inventory: {}, files: {}, repository: {},
+      sources: {}, catalog: {}, updates: { onPreviewAllLibrarySkillUpdates: preview } } as never} />);
+    fireEvent.click(screen.getByRole("button", { name: "Update all skills" }));
+    expect(preview).toHaveBeenCalledExactlyOnceWith(["beta"]);
+  });
+
   it("opens AI tags for the current filter after switching Updates to All", async () => {
     const prepare = vi.fn(async (ids: string[]) => ({
       items: ids.map((skillId) => ({ skillId, key: skillId, contentHash: "hash", partial: false })), errors: []
@@ -1706,7 +1720,19 @@ describe("SkillLibraryPanel", () => {
     expect(
       screen.getByRole("region", { name: "Cleanup history" }).querySelector(".cleanup-history-row")
     ).toHaveClass("resource-row");
+    const originalApi = window.agentEnv;
+    Object.defineProperty(window, "agentEnv", { configurable: true, value: { ...originalApi, previewManagedBackup: async () => ({
+      files: [{ path: "/tmp/test/skills/shared-reviewer", state: "saved" }, { path: "/tmp/new-copy", state: "missing" }] }) } });
     fireEvent.click(screen.getByRole("button", { name: "Restore cleanup shared-reviewer" }));
+    expect(onRestoreCleanup).not.toHaveBeenCalled();
+    const restore = screen.getByRole("dialog", { name: "Restore backup" });
+    expect(await within(restore).findByText("/tmp/new-copy")).toBeVisible();
+    fireEvent.click(within(restore).getByRole("button", { name: "Cancel" }));
+    expect(onRestoreCleanup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Restore cleanup shared-reviewer" }));
+    await screen.findByText("/tmp/new-copy");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Restore backup" })).getByRole("button", { name: "Restore" }));
+    Object.defineProperty(window, "agentEnv", { configurable: true, value: originalApi });
     expect(onRestoreCleanup).toHaveBeenCalledWith("cleanup-1");
     expect(screen.getByRole("group", { name: "Cleanup group target-only-reviewer" })).toHaveTextContent(
       "2 locations"

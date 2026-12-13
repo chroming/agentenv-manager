@@ -666,7 +666,7 @@ export const SkillSourceView = ({
           disabled={activeCheckingAll || checking.size > 0 || Boolean(activeCheckingSourceId) || Boolean(operation) || monitoredSourceCount === 0}
           onClick={() => void runCheckMonitored()}
         />
-        {visibleUpdateIds.length > 0 && !mergeSelectionMode ? <SkillMaintenanceAction action="update"
+        {visibleUpdateIds.length > 0 && !mergeSelectionMode ? <SkillMaintenanceAction action="update" count={visibleUpdateIds.length}
           busy={operation?.startsWith("review\0") || updateActivity?.kind === "preview-skills"}
           disabled={activeCheckingAll || Boolean(operation) || Boolean(updateActivity)}
           onClick={() => void runReviewUpdates(visibleUpdateIds)} /> : null}
@@ -883,7 +883,7 @@ export const SkillSourceView = ({
                         <Copy size={12} strokeWidth={2.2} />
                       )}
                     </button>
-                    <span className="skill-source-total" aria-label={t("Source summary")} title={t("{{count}} Skills", { count: group.counts.total })}>{group.counts.total}</span>
+                    <span className="skill-source-total" aria-label={t("Source summary")} title={t("{{count}} Skills", { count: group.counts.total })}>{t(group.counts.total === 1 ? "1 Skill" : "{{count}} Skills", { count: group.counts.total })}</span>
                   </div>
                   <OverflowTooltip className="skill-source-checked" text={group.displayName
                       ? `${sourceRepositoryLabel(group.repository)} · ${sourceScopeLabel(group)}`

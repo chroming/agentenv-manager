@@ -1788,7 +1788,7 @@ const AppContent = ({
     ? t("Agent controlled") : resourceSummary?.mcp.mode === "disable"
       ? t("Off")
       : resourceSummary?.mcp.mode === "manage"
-        ? t("{{count}} selected", { count: resourceSummary.mcp.count }) : t("{{count}} active", { count: detectedMcpCount });
+        ? undefined : t("{{count}} active", { count: detectedMcpCount });
   const loadingProfileSummary = profileLoadingId
     ? profiles.find((profile) => profile.id === profileLoadingId)
     : undefined;
@@ -1923,6 +1923,7 @@ const AppContent = ({
       return t("Ready to apply");
     }
     if (readiness.status === "target-unavailable") return t("Unavailable");
+    if (readiness.message === "Shared copies prevent this Profile change") return t("Shared Skills");
     if (["validation-error", "review-required", "preview-error"].includes(readiness.status)) {
       return t("Needs review");
     }

@@ -1245,7 +1245,7 @@ export const ProjectsWorkspace = ({
                                 .map((agentId) => targets.find((target) => target.id === agentId)?.name ?? agentId);
                               const gitLabel = gitStateLabel(resource.gitState);
                               const consumerSummary = consumerNames.length > 1
-                                ? t("{{count}} Agents", { count: consumerNames.length })
+                                ? t("Shared · {{count}} Agents", { count: consumerNames.length })
                                 : consumerNames[0];
                               const compactState = [consumerSummary, gitLabel].filter(Boolean).join(" · ");
                               const fullState = [consumerNames.join(" · "), gitLabel].filter(Boolean).join(" · ");

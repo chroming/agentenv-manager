@@ -230,7 +230,8 @@ export const SkillsEditor = ({
     const effectiveEnabled = profileDisablesSkills
       ? false
       : Boolean(skill && profileSkillEnabled(value, reference) && globallyEnabled);
-    const switchChecked = effectiveEnabled;
+    const switchChecked = !groupEnabled && profileManagesSkills && skill && globallyEnabled
+      ? preferenceEnabled : effectiveEnabled;
     const appliedRevision = appliedSkillVersions?.[reference.libraryId];
     const localOverride = skillReceipts.find(
       (entry) =>
@@ -429,14 +430,8 @@ export const SkillsEditor = ({
           )}
           className="profile-skill-shared-notice"
           icon={<FolderInput size={16} strokeWidth={2.1} aria-hidden="true" />}
-          title={t("Shared copies prevent this Profile change")}
-          tone="info"
-        >
-          <span>{t(
-            "Review the safe move before this Profile controls {{target}} Skills.",
-            { target: sharedRuntimeBoundary.targetName }
-          )}</span>
-        </Notice>
+          tone="warning"
+        >{t("Shared copies prevent this Profile change")}</Notice>
       ) : null}
 
       {agentOwnsSkills && currentStateStatus === "loading" ? (

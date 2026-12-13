@@ -80,11 +80,13 @@ export const SkillSummarySettings = () => {
   };
   useEffect(refresh, []);
   return <section className="resource-section settings-section">
-    <AIAssistanceSettings />
+    <AIAssistanceSettings>
     {error ? <Notice tone="warning" role="alert" actions={<Button onClick={refresh}>{t("Retry")}</Button>}>{error}</Notice> : null}
     <details className="settings-disclosure">
       <summary>{t("AI service")}{configured !== undefined ? ` · ${t(configured ? "Configured" : "Not configured")}` : ""}</summary>
       <AIServiceForm onSaved={refresh} />
     </details>
+    {configured === false ? <p className="settings-muted">{t("Feature preferences are saved. Configure a service to run AI requests.")}</p> : null}
+    </AIAssistanceSettings>
   </section>;
 };
