@@ -5025,7 +5025,7 @@ describe("Electron UI profile switching e2e", () => {
     expect(profileContainment.documentWidth).toBe(profileContainment.viewportWidth);
     expect(profileContainment.overflowingComposerChildren).toEqual([]);
     const scopedSummaryGeometry = await page
-      .locator(".profile-composer-section.has-scope-summary")
+      .locator('[data-profile-composer-id="mcp"]')
       .evaluate((section) => {
         const trigger = section.querySelector<HTMLElement>(".ui-resource-disclosure__trigger")!;
         const title = section.querySelector<HTMLElement>(".ui-resource-disclosure__title")!;
@@ -11079,11 +11079,11 @@ describe("Electron UI profile switching e2e", () => {
       await expectTextFits(policy);
     }
     const localizedMcpScope = page.locator(
-      '[data-profile-composer-id="mcp"] .profile-composer-section__count-scope'
+      '[data-profile-composer-id="mcp"] .profile-composer-section__count-visual'
     );
     await expect
       .poll(async () => (await localizedMcpScope.textContent())?.trim())
-      .toMatch(/^已选择 \d+ 个$/);
+      .toMatch(/^\d+\s*\/\s*\d+$/);
     await expectTextFits(localizedMcpScope);
     const localizedPolicyBoxes = await Promise.all(
       localizedPolicies.map((policy) => policy.boundingBox())

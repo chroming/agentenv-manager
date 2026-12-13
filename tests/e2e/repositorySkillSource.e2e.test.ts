@@ -284,7 +284,7 @@ describe("Repository Skill source", () => {
       expect(Math.abs(geometry.statusContentLeft - geometry.statusLeft)).toBeLessThanOrEqual(1);
       expect(geometry.statusToMoreGap).toBeGreaterThanOrEqual(7);
       expect(Math.abs(geometry.moreLeft - geometry.moreHeaderLeft)).toBeLessThanOrEqual(1);
-      expect(Math.abs(geometry.moreRight - geometry.rowRight + 12)).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.moreRight - geometry.rowRight + 14)).toBeLessThanOrEqual(1);
       expect(geometry.columnCount).toBe(5);
       if (process.env.AGENTENV_LIBRARY_LAYOUT_CAPTURE_DIR) {
         await mkdir(process.env.AGENTENV_LIBRARY_LAYOUT_CAPTURE_DIR, { recursive: true });

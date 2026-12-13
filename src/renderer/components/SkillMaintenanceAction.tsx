@@ -1,4 +1,4 @@
-import { CircleArrowUp, RefreshCw } from "lucide-react";
+import { CircleArrowUp, SearchCheck } from "lucide-react";
 import { useI18n } from "../i18n";
 import { Button, IconButton } from "./ui";
 
@@ -17,7 +17,7 @@ export const SkillMaintenanceAction = ({ action, scope = "skills", count, busy, 
   const text = t(checking ? "Check updates" : "Update all");
   if (checking) return <IconButton variant="ghost" label={label ?? text} busy={busy} disabled={disabled} onClick={onClick}
     title={scope === "groups" ? t("Check {{count}} Skills in visible groups", { count: count ?? 0 }) : t(scope === "sources" ? "Check all monitored sources, regardless of filters." : "Check all monitored Skills in this view, regardless of filters.")}>
-    <RefreshCw size={16} />
+    <SearchCheck size={16} />
   </IconButton>;
   return <Button aria-label={label ?? text} className={`library-toolbar-action ${className}`} variant="secondary"
     busy={busy} busyLabel={text} disabled={disabled}

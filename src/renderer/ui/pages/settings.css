@@ -241,9 +241,10 @@
 }
 
 .agent-discovery-list {
+  --agent-choice-height: 58px;
   align-content: start;
   display: grid;
-  max-height: 292px;
+  max-height: calc(5 * var(--agent-choice-height));
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -253,13 +254,13 @@
   display: grid;
   gap: 10px;
   grid-template-columns: 18px minmax(0, 1fr) auto;
-  min-height: 58px;
+  min-height: var(--agent-choice-height);
   padding: 7px 2px;
 }
 
 @media (max-height: 680px) {
   .agent-discovery-list {
-    max-height: 234px;
+    max-height: calc(4 * var(--agent-choice-height));
   }
 }
 
