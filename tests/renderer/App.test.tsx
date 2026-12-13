@@ -3746,7 +3746,7 @@ describe("App", () => {
       /2.*library-testing.*library-docs/
     );
     expect(mcp).toHaveAccessibleDescription(
-      /3 selected.*library-docs.*shared-mcp.*raw-browser/
+      /3 of 4 enabled.*library-docs.*shared-mcp.*raw-browser/
     );
     expect(skills).toHaveAttribute("aria-expanded", "false");
     expect(instructions).toHaveAttribute("aria-expanded", "false");
