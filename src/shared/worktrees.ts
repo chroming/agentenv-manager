@@ -32,6 +32,9 @@ export interface WorktreeEntry {
   submodules: boolean;
   sizeBytes?: number;
   modifiedAt?: string;
+  sourceAt?: string;
+  conversationAt?: string;
+  workspaceSaved?: boolean;
   measurementPending?: boolean;
   keptReason?: string;
   repositoryKeptReason?: string;
@@ -55,10 +58,17 @@ export const isAutomaticCleanupCandidate = (entry: WorktreeEntry): boolean =>
   !entry.detached && !entry.headNeedsProtection && !entry.submodules &&
   entry.reasons.length === 0 && entry.changes.length === 0 && entry.ignored.length === 0;
 
+export interface WorktreeArtifact {
+  name: string;
+  sizeBytes: number;
+  token: string;
+}
+
 export interface WorktreeInventory {
   measuring?: boolean;
   measurementRevision?: number;
   scanRoots: string[];
+  workspaceAliases?: Record<string, string>;
   configuredRoots: string[];
   builtinRoots: string[];
   entries: WorktreeEntry[];

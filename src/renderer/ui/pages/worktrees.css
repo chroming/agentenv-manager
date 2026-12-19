@@ -1,3 +1,22 @@
+.worktree-related {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-block: var(--space-1);
+}
+.worktree-related > button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.worktree-related > small {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
 .worktree-dialog {
   height: auto;
   max-height: min(700px, calc(100vh - 48px));

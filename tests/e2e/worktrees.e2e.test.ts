@@ -489,7 +489,7 @@ process.parentPort.on("message", async ({ data }) => {
               centered: Math.abs(title.top + title.height / 2 - actions.top - actions.height / 2) <= 1 };
           })
         };
-      }, t("Last modified"));
+      }, t("Worktree activity"));
       expect(geometry.withinWindow).toBe(true);
       expect(geometry.bodyFits).toBe(true);
       expect(geometry.datesVisible).toBe(true);
@@ -516,10 +516,10 @@ process.parentPort.on("message", async ({ data }) => {
         await mkdir(captureDir, { recursive: true });
         await page.screenshot({ path: join(captureDir, `worktrees-${locale}-${viewport.width}.png`) });
       }
-      const sortTrigger = workspace.getByRole("button", { name: `${t("Sort Worktrees")}: ${t("Name")}`, exact: true });
+      const sortTrigger = workspace.getByRole("button", { name: `${t("Sort Worktrees")}: ${t("Cleanup priority")}`, exact: true });
       await sortTrigger.click();
       const sortMenu = page.getByRole("menu", { name: t("Sort Worktrees"), exact: true });
-      expect(await sortMenu.getByRole("menuitemradio").count()).toBe(5);
+      expect(await sortMenu.getByRole("menuitemradio").count()).toBe(6);
       expect(await sortMenu.evaluate((element) => {
         const box = element.getBoundingClientRect();
         return box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 &&
@@ -563,7 +563,7 @@ process.parentPort.on("message", async ({ data }) => {
     const selectedPath = await workspace.locator(".ui-resource-row").filter({
       has: page.getByRole("checkbox", { name: t("Select Worktree for review"), checked: true })
     }).locator(".worktree-dialog__identity > .selectable").textContent();
-    await workspace.getByRole("button", { name: `${t("Sort Worktrees")}: ${t("Name")}`, exact: true }).click();
+    await workspace.getByRole("button", { name: `${t("Sort Worktrees")}: ${t("Cleanup priority")}`, exact: true }).click();
     await page.getByRole("menuitemradio", { name: t("Largest size"), exact: true }).click();
     await expect.poll(async () => JSON.parse(await readFile(join(data, "ui-state.json"), "utf8")).worktreeSort).toBe("size-desc");
     const sortedPaths = await workspace.locator(".worktree-dialog__entries .worktree-dialog__identity > .selectable").allTextContents();

@@ -302,6 +302,12 @@ describe("Workspaces desktop workflow", () => {
     }
 
     await page.getByRole("button", { name: "More Workspace actions" }).click();
+    const workspaceMenu = page.getByRole("menu", { name: "Workspace actions" });
+    await workspaceMenu.getByRole("menuitem", { name: "Conversations" }).waitFor();
+    expect(await workspaceMenu.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.left >= 8 && bounds.right <= innerWidth - 8 && bounds.bottom <= innerHeight - 8;
+    })).toBe(true);
     await page.getByRole("menuitem", { name: "Undo last change" }).click();
     const undoDialog = page.getByRole("dialog", { name: "Undo last Workspace change" });
     const undoButton = undoDialog.getByRole("button", { name: "Restore", exact: true });

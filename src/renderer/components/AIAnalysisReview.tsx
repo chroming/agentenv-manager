@@ -21,7 +21,7 @@ export const AIAnalysisReview = ({ subject, standalone = false, onClose, closeRe
   const allowed = prefs.enabled(subject.kind);
   const [preview, setPreview] = useState<AIAnalysisPreview>();
   const objectIdentity = JSON.stringify(subject.kind === "profile" ? [subject.kind, subject.profileId, subject.targetId]
-    : subject.kind === "comparison" ? [subject.kind, subject.runId] : subject.kind === "worktree" ? [subject.kind, subject.commonDir, subject.path] : [subject.kind, subject.objectId ?? subject.documents]);
+    : subject.kind === "comparison" ? [subject.kind, subject.runId] : subject.kind === "worktree" ? [subject.kind, subject.commonDir, subject.path, subject.titles] : [subject.kind, subject.objectId ?? subject.documents]);
   const [result, setResult] = useState<{ owner: string; value: AIAnalysisRecord }>();
   const record = result?.owner === objectIdentity ? result.value : undefined;
   const setRecord = (value: AIAnalysisRecord | undefined) => {

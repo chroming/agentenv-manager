@@ -281,6 +281,8 @@ const AppContent = ({
     openWorkspaceNow
   } = useWorkspaceNavigation();
   const { sidebarCollapsed, toggleSidebar } = useSidebarState();
+  const [worktreeRoot, setWorktreeRoot] = useState<string>();
+  const [worktreePath, setWorktreePath] = useState<string>();
   const [conversationViewState, setConversationViewState] = useState<ConversationWorkspaceViewState>();
   useEffect(() => {
     const clear = () => setConversationViewState(undefined);
@@ -4364,11 +4366,22 @@ const AppContent = ({
             openRequest={projectOpenRequest}
             editorGuardPromptOpen={Boolean(pendingProfileAction && projectEditorGuard?.dirty)}
             onConfigureRemoteDevices={() => selectWorkspace("targets")}
-            onOpenWorktrees={() => selectWorkspace("worktrees")}
+            onOpenWorktrees={(project) => guardProfileAction("open Worktrees", () => {
+              setWorktreeRoot(project.rootPath);
+              openWorkspaceNow("worktrees");
+            })}
+            onOpenConversations={(project) => guardProfileAction("open Conversations", () => {
+              setConversationViewState({
+                items: [], total: 0, query: "", agentFilter: "", workspaceFilter: project.rootPath,
+                deviceFilter: project.deviceId ?? "local", workspacePaths: [project.rootPath], agentCounts: {}, scrollTop: 0
+              });
+              openWorkspaceNow("conversations");
+            })}
           />
-        ) : activeWorkspace === "worktrees" ? <WorktreeWorkspace uiState={uiState} onUpdateUiState={persistUiState} /> : activeWorkspace === "conversations" ? (
+        ) : activeWorkspace === "worktrees" ? <WorktreeWorkspace initialPath={worktreePath} initialRepository={worktreeRoot} onPathHandled={() => { setWorktreePath(undefined); setWorktreeRoot(undefined); }} onConversation={conversationQuickOpen.openConversation} uiState={uiState} onUpdateUiState={persistUiState} /> : activeWorkspace === "conversations" ? (
           <ConversationWorkspace
             targets={targets}
+            onWorktree={(path) => { setWorktreePath(path); openWorkspaceNow("worktrees"); }}
             initialViewState={conversationViewState}
             onViewStateChange={setConversationViewState}
             openRequest={conversationQuickOpen.openRequest}

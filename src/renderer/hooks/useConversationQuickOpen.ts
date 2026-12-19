@@ -69,6 +69,7 @@ export const useConversationQuickOpen = ({
   }, []);
 
   return {
+    openConversation,
     handleOpenRequest,
     openRequest,
     searchAdditionalItems

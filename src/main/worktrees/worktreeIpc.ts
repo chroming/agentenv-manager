@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog } from "electron";
+import { BrowserWindow, dialog, shell } from "electron";
 import { z } from "zod";
 import type { WorktreeCleanupPreview, WorktreeOperationProgress, WorktreeScanResult } from "../../shared/worktrees";
 import type { IpcRegistrationHandles } from "../ipc/registration";
@@ -22,6 +22,13 @@ export const registerWorktreeIpc = (
       catch { /* Windows may close while read-only metrics finish. */ }
     }
   });
+  diagnosticHandle("worktrees:repository-links", () => service.repositoryLinks());
+  diagnosticHandle("worktrees:commit-time", (_event, common, path, head) =>
+    service.commitTime(String(common), String(path), String(head)));
+  diagnosticHandle("worktrees:artifacts", (_event, common, path) =>
+    service.inspectArtifacts(z.string().parse(common), z.string().parse(path)));
+  handleMutation("worktrees:trash-artifact", (_event, token) =>
+    service.trashArtifact(z.string().uuid().parse(token), (path) => shell.trashItem(path)));
   diagnosticHandle("worktrees:cached-inventory", () => service.cachedInventory());
   diagnosticHandle("dialog:select-worktree-scan-root", async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);

@@ -11,6 +11,7 @@ import {
   FilePlus2,
   Folder,
   FolderGit2,
+  MessagesSquare,
   History,
   Info,
   LoaderCircle,
@@ -98,6 +99,7 @@ import {
 } from "./ui";
 
 type ProjectOperation = "add" | "refresh" | "rename" | "remove" | "add-skill" | "remove-skill" | "inspect" | "open" | "preview";
+const workspaceMenuWidth = 220;
 type ProjectMenuState = { projectId: string; left: number; top: number };
 
 import { projectSnapshotCache, clearProjectSnapshotCache, readProjectSnapshot } from "../projectSnapshotCache";
@@ -115,7 +117,8 @@ export const ProjectsWorkspace = ({
   openRequest,
   editorGuardPromptOpen = false,
   onConfigureRemoteDevices,
-  onOpenWorktrees
+  onOpenWorktrees,
+  onOpenConversations
 }: {
   initialProjects?: ProjectSummary[];
   onProjectsChange?(projects: ProjectSummary[]): void;
@@ -128,7 +131,8 @@ export const ProjectsWorkspace = ({
   openRequest?: { requestId: number; projectId: string };
   editorGuardPromptOpen?: boolean;
   onConfigureRemoteDevices?(): void;
-  onOpenWorktrees?(): void;
+  onOpenWorktrees?(project: ProjectSummary): void;
+  onOpenConversations?(project: ProjectSummary): void;
 }) => {
   const { t } = useI18n();
   const orderProjects = (items: ProjectSummary[]) =>
@@ -420,6 +424,15 @@ export const ProjectsWorkspace = ({
 
   useLayoutEffect(() => {
     if (!projectMenu) return;
+    const bounds = menuRef.current?.getBoundingClientRect();
+    if (bounds && (bounds.right > innerWidth - 8 || bounds.bottom > innerHeight - 8)) {
+      const left = Math.max(8, Math.min(projectMenu.left, innerWidth - bounds.width - 8));
+      const top = Math.max(8, Math.min(projectMenu.top, innerHeight - bounds.height - 8));
+      if (left !== projectMenu.left || top !== projectMenu.top) {
+        setProjectMenu({ ...projectMenu, left, top });
+        return;
+      }
+    }
     focusInitialActionMenuItem(menuRef.current);
   }, [projectMenu]);
 
@@ -490,7 +503,7 @@ export const ProjectsWorkspace = ({
       return;
     }
     const rect = button.getBoundingClientRect();
-    const width = 200;
+    const width = workspaceMenuWidth;
     const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
     const top = rect.bottom + 4;
     setAddMenu({ left, top });
@@ -737,8 +750,8 @@ export const ProjectsWorkspace = ({
     returnFocus: HTMLElement
   ) => {
     if (operation) return;
-    const width = 184;
-    const estimatedHeight = 260;
+    const width = workspaceMenuWidth;
+    const estimatedHeight = 296;
     selectProject(project.id);
     menuReturnFocusRef.current = returnFocus;
     setProjectMenu({
@@ -1093,7 +1106,7 @@ export const ProjectsWorkspace = ({
                         ? t("Copy SSH")
                         : t("Open")}
                     </Button>
-                    {!selected.isRemote ? <IconButton label={t("Worktrees")} variant="ghost" onClick={onOpenWorktrees}><FolderGit2 size={17} /></IconButton> : null}
+                    {!selected.isRemote ? <IconButton label={t("Worktrees")} variant="ghost" onClick={() => onOpenWorktrees?.(selected)}><FolderGit2 size={17} /></IconButton> : null}
                     <div className="project-actions-menu-wrap">
                       <IconButton
                         ref={menuTriggerRef}
@@ -1111,7 +1124,7 @@ export const ProjectsWorkspace = ({
                           const rect = event.currentTarget.getBoundingClientRect();
                           showProjectMenu(
                             selected,
-                            rect.right - 184,
+                            rect.right - workspaceMenuWidth,
                             rect.bottom + 6,
                             event.currentTarget
                           );
@@ -1345,7 +1358,7 @@ export const ProjectsWorkspace = ({
             ariaLabel={t("Workspace actions")}
             className="project-actions-menu"
             menuRef={menuRef}
-            style={{ left: projectMenu.left, top: projectMenu.top }}
+            style={{ left: projectMenu.left, top: projectMenu.top, width: workspaceMenuWidth }}
           >
             <ActionMenuItem disabled={operation === "inspect"} onClick={() => { setProjectMenu(undefined); void refreshSelectedProject(); }}>
               <RefreshCw size={15} className={operation === "inspect" ? "is-spinning" : undefined} /><span>{t("Refresh Workspace")}</span>
@@ -1353,6 +1366,9 @@ export const ProjectsWorkspace = ({
             <ActionMenuItem onClick={() => { setProjectMenu(undefined); setRenameValue(menuProject.name); setRenameOpen(true); }}>
               <Pencil size={15} /><span>{t("Rename Workspace")}</span>
             </ActionMenuItem>
+            {onOpenConversations && <ActionMenuItem onClick={() => { setProjectMenu(undefined); onOpenConversations(menuProject); }}>
+              <MessagesSquare size={15} aria-hidden="true" /><span>{t("Conversations")}</span>
+            </ActionMenuItem>}
             <ActionMenuItem onClick={() => runProjectMenuAction(menuProject, "details")}>
               <Eye size={15} aria-hidden="true" />
               <span>{t("Loaded resource details")}</span>
@@ -1389,7 +1405,7 @@ export const ProjectsWorkspace = ({
             ariaLabel={t("Add Workspace")}
             className="project-actions-menu project-add-menu"
             menuRef={addMenuRef}
-            style={{ left: addMenu.left, top: addMenu.top }}
+            style={{ left: addMenu.left, top: addMenu.top, width: workspaceMenuWidth }}
           >
             <ActionMenuItem
               onClick={() => {

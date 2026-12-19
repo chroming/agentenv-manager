@@ -138,6 +138,10 @@ const createSearchContext = (input) => {
       parameters.push("%" + escapeLike(query) + "%");
     }
   }
+  if (input.historyDeviceId) {
+    conditions.push("json_extract(c.origin_json, '$.deviceId') = ?");
+    parameters.push(input.historyDeviceId);
+  }
   const agentIds = [...new Set(input.agentIds || [])].filter(Boolean);
   if (input.historySourceIds) {
     const sourceIds = [...new Set(input.historySourceIds)];
@@ -242,6 +246,10 @@ const list = (input) => {
 
   const workspaceConditions = ["workspace_path IS NOT NULL", "workspace_path <> ''"];
   const workspaceParameters = [];
+  if (input.historyDeviceId) {
+    workspaceConditions.push("json_extract(origin_json, '$.deviceId') = ?");
+    workspaceParameters.push(input.historyDeviceId);
+  }
   if (input.historySourceIds) {
     workspaceConditions.push(input.historySourceIds.length ? "history_source IN (" + placeholders(input.historySourceIds) + ")" : "0");
     workspaceParameters.push(...input.historySourceIds);
@@ -250,6 +258,10 @@ const list = (input) => {
     workspaceConditions.push("agent_id IN (" + placeholders(context.agentIds) + ")");
     workspaceParameters.push(...context.agentIds);
   }
+  const localActivity = input.localActivity ? database.prepare(
+    "SELECT workspace_path AS path, MAX(updated_at) AS updatedAt FROM conversations WHERE " +
+    workspaceConditions.join(" AND ") + " AND json_extract(origin_json, '$.deviceId') = 'local' GROUP BY workspace_path"
+  ).all(...workspaceParameters) : undefined;
   const availableWorkspacePaths = database.prepare(
     "SELECT DISTINCT workspace_path FROM conversations WHERE " +
     workspaceConditions.join(" AND ") +
@@ -261,6 +273,14 @@ const list = (input) => {
   const agentCountParameters = [];
   if (facetAgentIds.length) { agentCountConditions.push("agent_id IN (" + placeholders(facetAgentIds) + ")"); agentCountParameters.push(...facetAgentIds); }
   if (input.historySourceIds) { agentCountConditions.push(input.historySourceIds.length ? "history_source IN (" + placeholders(input.historySourceIds) + ")" : "0"); agentCountParameters.push(...input.historySourceIds); }
+  if (input.historyDeviceId) {
+    agentCountConditions.push("json_extract(origin_json, '$.deviceId') = ?");
+    agentCountParameters.push(input.historyDeviceId);
+  }
+  if (input.workspacePaths?.length) {
+    agentCountConditions.push("workspace_path IN (" + placeholders(input.workspacePaths) + ")");
+    agentCountParameters.push(...input.workspacePaths);
+  }
   const agentCountWhere = agentCountConditions.length ? "WHERE " + agentCountConditions.join(" AND ") : "";
   const agentCounts = Object.fromEntries(
     database.prepare(
@@ -274,6 +294,7 @@ const list = (input) => {
     total,
     totalSizeBytes,
     workspacePaths: availableWorkspacePaths,
+    ...(localActivity ? { localActivity } : {}),
     agentCounts
   };
 };

@@ -305,6 +305,18 @@ export const createWorktreeDisposal = ({ appDataRoot, lookup, branchAvailable, r
       progress?.("verifying");
       return projection(item);
     },
+    // Read journal metadata only on explicit repository lookup, never walk Trash contents.
+    removedLinks: async () => {
+      const result: Array<{ path: string; repositoryPath: string }> = [];
+      for (const name of await readdir(root).catch(() => [])) {
+        if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
+        const item = await read(name.slice(0, -5)).catch(() => undefined);
+        if (item?.identity && ["moved", "deleting", "removed"].includes(item.phase)) {
+          result.push({ path: item.entry.path, repositoryPath: item.entry.repositoryPath });
+        }
+      }
+      return result;
+    },
     list: async () => {
       const records: WorktreeRecoveryRecord[] = [], issues: string[] = [], paths = new Set<string>();
       for (const name of await readdir(root).catch((error) => { if (isMissingFileError(error)) return []; throw error; })) {

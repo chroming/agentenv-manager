@@ -9,7 +9,8 @@ import type {
 } from "../../shared/worktrees";
 import { canEmptyWorktreeTrashRecord, canSelectWorktreeForCleanup, isAutomaticCleanupCandidate, WORKTREE_REMOVAL_TIMEOUT_MS } from "../../shared/worktrees";
 import type { UiState, UiStateUpdate, WorktreeSort } from "../../shared/uiState";
-import { sortWorktreeGroups, worktreeGroupMetric, worktreeName } from "../worktreeSort";
+import { GeneratedFiles, RelatedConversations, useLocalActivity } from "./WorktreeInsights";
+import { lastActivity, sortWorktreeGroups, worktreeGroupMetric, worktreeName } from "../worktreeSort";
 import { formatBytes } from "../formatBytes";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useI18n } from "../i18n";
@@ -33,11 +34,15 @@ const totalBytes = (values: Array<number | undefined>) =>
 type CleanupResult = { path: string; sourcePath?: string; id?: string; cancelled?: boolean; timedOut?: boolean; pendingGitCleanup?: boolean; mode?: WorktreeDisposalMode; error?: string; skipped?: "stopped" | "repository"; verificationWarnings?: string[]; sizeBytes?: number; reclaimedSizeBytes?: number; recoveryNote?: string };
 
 interface WorktreeSortPreference {
-  uiState?: Pick<UiState, "worktreeSort" | "worktreeCollapsedRepositories">;
+  onConversation?(item: import("../../shared/types").ConversationSummary, query: string): void;
+  initialPath?: string;
+  initialRepository?: string;
+  onPathHandled?(): void;
+  uiState?: Pick<UiState, "worktreeBaseline" | "worktreeSort" | "worktreeCollapsedRepositories">;
   onUpdateUiState?(update: UiStateUpdate): void;
 }
 
-export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState, onUpdateUiState }: {
+export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initialPath, initialRepository, onPathHandled, onConversation, uiState, onUpdateUiState }: {
   open: boolean; onClose(): void; presentation?: "dialog" | "page";
 } & WorktreeSortPreference) => {
   const { t, formatDate } = useI18n();
@@ -98,16 +103,18 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
     }
   };
   const [maximized, setMaximized] = useState(false);
-  const [filter, setFilter] = useState<"all" | "candidate" | "review" | "kept">("all");
-  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "candidate" | "review" | "kept" | "new">("all");
+  const [query, setQuery] = useState(initialPath ?? "");
+  const [repository, setRepository] = useState(initialRepository);
+  useEffect(() => { if (initialPath || initialRepository) onPathHandled?.(); }, [initialPath, initialRepository, onPathHandled]);
   const searchDisclosure = useSearchDisclosure(query);
   const [ignoredExpanded, setIgnoredExpanded] = useState(false);
   const [repositoryFocus, setRepositoryFocus] = useState("");
-  const [sort, setSort] = useState<WorktreeSort>(uiState?.worktreeSort ?? "name");
+  const [sort, setSort] = useState<WorktreeSort>(uiState?.worktreeSort ?? "priority");
   const [collapsed, setCollapsed] = useState<string[]>(uiState?.worktreeCollapsedRepositories ?? []);
   const [aiActionsTarget, setAiActionsTarget] = useState<HTMLDivElement | null>(null);
   const [gitDetailsExpanded, setGitDetailsExpanded] = useState(false);
-  useEffect(() => setSort(uiState?.worktreeSort ?? "name"), [uiState?.worktreeSort]);
+  useEffect(() => setSort(uiState?.worktreeSort ?? "priority"), [uiState?.worktreeSort]);
   const dismissReview = () => { setView("list"); setError(""); setMaximized(false); };
   const dismiss = presentation === "dialog" ? onClose : dismissReview;
   useEffect(() => {
@@ -164,10 +171,38 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
     setScanning(false);
   };
 
+  const activity = useLocalActivity(open, inventory?.scannedAt);
+  const [commitAt, setCommitAt] = useState<string>();
+  useEffect(() => {
+    setCommitAt(undefined);
+    if (view !== "detail" || !detail?.head || !gitDetailsExpanded) return;
+    let active = true;
+    void window.agentEnv.worktreeCommitTime?.(detail.commonDir, detail.path, detail.head)
+      .then((at) => { if (active) setCommitAt(at); }).catch(() => {});
+    return () => { active = false; };
+  }, [view, detail?.commonDir, detail?.path, detail?.head, gitDetailsExpanded]);
+  const [titles, setTitles] = useState<string[]>([]);
+  const baseline = useMemo(() => new Set(uiState?.worktreeBaseline), [uiState?.worktreeBaseline]);
   const entriesByRepo = useMemo(() => {
     const groups = new Map<string, WorktreeEntry[]>();
     const needle = query.trim().toLocaleLowerCase();
-    for (const entry of inventory?.entries ?? []) {
+    let scope: string | undefined;
+    if (repository) {
+      const folder = inventory?.workspaceAliases?.[repository] ?? repository;
+      let longest = 0;
+      for (const row of inventory?.entries ?? []) {
+        for (const root of [row.path, row.repositoryPath]) {
+          if (root.length > longest && (root === folder || folder.startsWith(root + "/") || folder.startsWith(root + "\\"))) {
+            longest = root.length;
+            scope = row.commonDir;
+          }
+        }
+      }
+    }
+    for (const row of inventory?.entries ?? []) {
+      if (repository && row.commonDir !== scope) continue;
+      const entry = { ...row, conversationAt: activity.get(row.path) };
+      if (filter === "new" && baseline.has(entryKey(entry))) continue;
       if (entry.main || !entry.exists && entry.pathAvailability !== "unknown") continue;
       if (needle && ![entry.path, entry.repositoryPath, entry.branch ?? ""].some((value) => value.toLocaleLowerCase().includes(needle))) continue;
       if (filter === "candidate" && !isAutomaticCleanupCandidate(entry)) continue;
@@ -178,10 +213,11 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
       groups.set(entry.commonDir, rows);
     }
     return sortWorktreeGroups(
-      [...groups].filter(([, rows]) => rows.some((entry) => !entry.main)), sort
+      [...groups].filter(([, rows]) => rows.some((entry) => !entry.main)),
+      inventory?.measuring && sort === "priority" ? "name" : sort
     ).map(([key, rows]): [string, WorktreeEntry[]] => [key, [...rows].sort((a, b) => Number(a.state === "kept") - Number(b.state === "kept"))])
       .sort((a, b) => Number(a[1].some((entry) => Boolean(entry.repositoryKeptReason))) - Number(b[1].some((entry) => Boolean(entry.repositoryKeptReason))));
-  }, [inventory, filter, query, sort]);
+  }, [inventory, filter, query, sort, activity, baseline, repository]);
 
   const visibleEntries = entriesByRepo.flatMap(([, entries]) => entries);
   const selectionIndex = new Map(selected.map((value) => [value.key, value.origin]));
@@ -215,13 +251,13 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
       setBusy("");
     }
   };
-  const setKeep = async (entry: WorktreeEntry) => {
+  const setKeep = async (entry: WorktreeEntry, days?: number) => {
     beginAction();
     setBusy("keep");
     setError("");
     try {
       await window.agentEnv.setWorktreeKeep(
-        entry.commonDir, entry.path, entry.keptReason ? undefined : "Kept by user"
+        entry.commonDir, entry.path, entry.keptReason ? undefined : days ? "until:" + (Date.now() + days * 86400000) : "Kept by user"
       );
       dismissReview();
       await refresh(false, true);
@@ -340,10 +376,15 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
     operationId.current = "";
     setSelected([]);
     setView("results");
+    const trashOnly = reviewItems.some((item) => item.trashId);
+    const cleared = new Set(completed.filter((item) => !item.skipped && item.error === undefined && !item.cancelled && !item.timedOut)
+      .map((item) => item.sourcePath ?? item.path));
+    if (inventory && !inventory.incomplete && !trashOnly && cleared.size) {
+      onUpdateUiState?.({ worktreeBaseline: inventory.entries.filter((row) => !row.main && !cleared.has(row.path)).map(entryKey) });
+    }
     // Exact verified removals can leave the list immediately; unrelated repositories need not be rescanned.
-    const removed = new Set(completed.filter((item) => item.error === undefined && !item.skipped).map((item) => item.sourcePath ?? item.path));
     setInventory((current) => current && ({ ...current, measuring: false, entries: current.entries
-      .filter((entry) => !removed.has(entry.path))
+      .filter((entry) => trashOnly || !cleared.has(entry.path))
       .map((entry) => ({ ...entry, measurementPending: false }))
       .map((entry) => !entry.main && !entry.keptReason &&
         (entry.state === "candidate" || entry.state === "review") && stoppedRepositories.has(entry.commonDir) ? {
@@ -389,7 +430,9 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
   };
   if (!open) return null;
   const sizeLabel = (bytes: number | undefined) => bytes === undefined ? t("Unavailable") : formatBytes(bytes);
-  const modifiedMetric = (entry: WorktreeEntry) => <CatalogSortMetric dateOnly kind="date" label={t("Last modified")} value={entry.modifiedAt}
+  const modifiedMetric = (entry: WorktreeEntry) => sort === "priority" ?
+    <CatalogSortMetric dateOnly kind="date" label={t("Worktree activity")} value={lastActivity(entry)}
+      detail={t("Local conversation or file change excluding common build folders. Not proof of inactivity.")} /> : <CatalogSortMetric dateOnly kind="date" label={t("Last modified")} value={entry.modifiedAt}
     detail={t("Latest file modification time, excluding .git. Includes ignored files; not the last commit time.")} />;
   const successful = results.filter((result) => result.error === undefined && !result.skipped && !result.cancelled && !result.timedOut);
   const interrupted = results.some((result) => result.cancelled || result.timedOut);
@@ -423,27 +466,32 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
     }
   };
   const review = (entry: WorktreeEntry) => {
-    setDetail(entry); setGitDetailsExpanded(false); setError(""); setView("detail");
+    setTitles([]); setDetail(entry); setGitDetailsExpanded(false); setError(""); setView("detail");
   };
   const toolbar = <CatalogToolbar aria-label={t("Worktrees")}
         search={<SearchField label={t("Search Worktrees")} placeholder={t("Search")} value={query} onChange={(event) => { setQuery(event.target.value); setSelected([]); }} />}
         controls={<>
-          <SortMenu<WorktreeSort> label={t("Sort Worktrees")} value={sort} active={sort !== "name"}
+          <SortMenu<WorktreeSort> label={t("Sort Worktrees")} value={sort} active={sort !== "priority"}
             options={[
+              { value: "priority", label: t("Cleanup priority") },
               { value: "name", label: t("Name") },
               { value: "modified-desc", label: t("Newest modified") },
               { value: "modified-asc", label: t("Oldest modified") },
               { value: "size-desc", label: t("Largest size") },
               { value: "status", label: t("Cleanup status") }
             ]} onChange={(value) => { setSort(value); onUpdateUiState?.({ worktreeSort: value }); }} />
-          <CatalogFilters count={Number(filter !== "all")} summary={filter === "candidate" ? t("Automatically selectable") : filter === "review" ? t("Needs review") : t("Excluded")}>
+          <CatalogFilters count={Number(filter !== "all") + Number(Boolean(repository))} summary={repository ?? (filter === "new" ? t("New since cleanup") : filter === "candidate" ? t("Automatically selectable") : filter === "review" ? t("Needs review") : t("Excluded"))}>
+            {repository && <SelectField label={t("Workspace")} title={repository} value={repository} onChange={() => { setRepository(undefined); setSelected([]); }}>
+              <option value={repository}>{repository.split(/[\\/]/).filter(Boolean).at(-1) || repository}</option><option value="">{t("All workspaces")}</option>
+            </SelectField>}
             <SelectField label={t("Worktree filter")} value={filter} onChange={(event) => { setFilter(event.currentTarget.value as typeof filter); setSelected([]); }}>
               <option value="all">{t("All")}</option>
+              {uiState?.worktreeBaseline && <option value="new">{t("New since cleanup")}</option>}
               <option value="candidate">{t("Automatically selectable")}</option>
               <option value="review">{t("Needs review")}</option>
               <option value="kept">{t("Excluded")}</option>
             </SelectField>
-            <FilterReset disabled={filter === "all"} onReset={() => { setFilter("all"); setSelected([]); }} />
+            <FilterReset disabled={filter === "all" && !repository} onReset={() => { setRepository(undefined); setFilter("all"); setSelected([]); }} />
           </CatalogFilters>
         </>} actions={<>
           <WorktreeSelectionMenu entries={visibleEntries} selected={selected} onChange={setSelected} scope="view" disabled={Boolean(busy) || !visibleEntries.length} />
@@ -468,7 +516,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
           {scanning && !inventory ? <EmptyState icon={<LoaderCircle className="is-spinning" size={25} />} title={t("Scanning Worktrees...")} /> : null}
           {entriesByRepo.length === 0 && !scanning ? <EmptyState icon={<FolderGit2 size={25} />}
             title={filter === "all" ? t("No Worktrees found") : filter === "candidate" ? t("No automatically selectable Worktrees") : filter === "review" ? t("No Worktrees to review") : t("No excluded Worktrees")}
-            description={filter === "all" ? t("Add a scan location to look for local Git working directories.") : undefined} /> : null}
+            description={repository ? <TextAction onClick={() => setRepository(undefined)}>{t("All workspaces")}</TextAction> : filter === "all" ? t("Add a scan location to look for local Git working directories.") : undefined} /> : null}
           {[false, true].map((ignored) => {
             const groups = entriesByRepo.filter(([, entries]) => entries.some((entry) => Boolean(entry.repositoryKeptReason)) === ignored);
             const sections = groups.map(([commonDir, entries]) => {
@@ -543,20 +591,31 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
           <DetailList items={[
             { label: t("Folder"), value: detail.path, action: <IconButton label={t("Copy path")} variant="ghost" onClick={() => void window.agentEnv.copyText(detail.path)}><Copy size={15} /></IconButton> },
             { label: t("Local files"), value: detail.sizeBytes === undefined ? t("Unavailable") : formatBytes(detail.sizeBytes) },
+            ...(detail.sourceAt && detail.sourceAt !== detail.modifiedAt ? [{ label: t("Files excluding common build folders"), value: formatDate(detail.sourceAt) }] : []),
+            ...(detail.keptReason?.startsWith("until:") ? [{ label: t("Ignored until"), value: formatDate(Number(detail.keptReason.slice(6))) }] : []),
             { label: t("Last modified"), value: detail.modifiedAt && Number.isFinite(Date.parse(detail.modifiedAt)) ? formatDate(detail.modifiedAt) : t("Unavailable") }
           ]} />
+          {!detail.keptReason && !detail.locked && detail.exists && !detail.submodules && <GeneratedFiles key={detail.path} entry={detail} onBusy={setBusy} onMoved={() => {
+            setDetail({ ...detail, sizeBytes: undefined });
+            void refresh(false).then((latest) => {
+              const updated = latest?.entries.find((item) => entryKey(item) === entryKey(detail));
+              if (updated) setDetail((row) => row?.path === updated.path ? updated : row);
+            });
+          }} />}
+          {onConversation && <RelatedConversations key={detail.path} entry={detail} onConversation={onConversation} onContext={setTitles} />}
           {detail.reasons.length ? worktreeStatus(detail).tone === "warning"
             ? <Notice tone="warning" icon={<AlertTriangle size={15} />}>{reasonLabels(detail).join(" · ")}</Notice>
             : <p>{reasonLabels(detail).join(" · ")}</p> : <p>{t("No local file changes found. Review the purpose of this worktree before removing it.")}</p>}
           {detail.reasonDetails?.filter((reason) => reason.detail).map((reason, index) => <DiagnosticMessage key={index} message={reason.detail!} />)}
           {detail.changes.length ? <section><SectionLabel as="h4" count={detail.changes.length}>{t("Changed and untracked paths")}</SectionLabel><PathListPreview paths={detail.changes} /></section> : null}
           {detail.ignored.length ? <section><SectionLabel as="h4" count={detail.ignored.length}>{t("Ignored paths")}</SectionLabel><PathListPreview paths={detail.ignored} /></section> : null}
-          {!detail.main && detail.exists ? <AIAnalysisReview actionsTarget={aiActionsTarget} subject={{ kind: "worktree", commonDir: detail.commonDir, path: detail.path }} /> : null}
+          {!detail.main && detail.exists ? <AIAnalysisReview actionsTarget={aiActionsTarget} subject={{ kind: "worktree", commonDir: detail.commonDir, path: detail.path, ...(titles.length ? { titles } : {}) }} /> : null}
           <ResourceDisclosureSection appearance="list" density="compact" id="worktree-git-details" title={t("Git details")} toggleLabel={t("Git details")}
             expanded={gitDetailsExpanded} onToggle={() => setGitDetailsExpanded((value) => !value)} panelScrollOwner="child">
           <DetailList items={[
             { label: t("Repository"), value: detail.repositoryPath },
             { label: t("Branch"), value: detail.branch ?? (detail.detached ? t("Detached HEAD") : t("Unavailable")) },
+            ...(commitAt ? [{ label: t("Last commit"), value: formatDate(commitAt) }] : []),
             { label: "HEAD", value: detail.head ?? t("Unavailable") },
             ...(detail.integration ? [{ label: t("Integration"), value: detail.integration.merged && detail.integration.ref !== `refs/heads/${detail.branch}` ? t("Contained in target") : t("Not confirmed") }] : [])
           ]} />
@@ -636,7 +695,9 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", uiState
           <ControlGroup ref={setAiActionsTarget} />
           {detail.repositoryKeptReason ? <ControlGroup><InteractiveStatus size="metadata" label={t("Repository ignored")} />
             <TextAction disabled={Boolean(busy)} onClick={() => { setQuery(""); setFilter("all"); setIgnoredExpanded(true); setRepositoryFocus(detail.commonDir); dismissReview(); }}>{t("View repository")}</TextAction></ControlGroup>
-            : !detail.main ? <Button busy={busy === "keep"} disabled={Boolean(busy)} onClick={() => void setKeep(detail)}>{detail.keptReason ? t("Stop ignoring Worktree") : t("Ignore Worktree")}</Button> : null}
+            : !detail.main ? <ControlGroup>{!detail.keptReason && <ToolbarOverflowMenu label={t("Ignore temporarily")} menuLabel={t("Ignore temporarily")} disabled={Boolean(busy)}
+              items={[7, 30].map((days) => ({ id: String(days), label: t("Ignore for {{days}} days", { days }), icon: <Clock3 size={15} />, onSelect: () => void setKeep(detail, days) }))} />}
+              <Button busy={busy === "keep"} disabled={Boolean(busy)} onClick={() => void setKeep(detail)}>{detail.keptReason ? t("Stop ignoring Worktree") : t("Ignore Worktree")}</Button></ControlGroup> : null}
           {canSelectWorktreeForCleanup(detail) ? <ControlGroup><Button icon={<Trash2 size={15} />} disabled={Boolean(busy)} busy={busy === "preview"} onClick={() => void prepare([detail], "manual", "trash")}>{t("Move to Trash...")}</Button>
             <Button variant="danger" disabled={Boolean(busy)} onClick={() => void prepare([detail], "manual", "permanent")}>{t("Delete permanently...")}</Button></ControlGroup> : null}
         </> : <>

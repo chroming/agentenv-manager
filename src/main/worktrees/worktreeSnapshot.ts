@@ -27,8 +27,9 @@ const countedProgress = (step: WorktreeFileProgress["step"], callback?: FileProg
 export const measureWorktreeTree = async (
   root: string,
   signal?: AbortSignal
-): Promise<{ sizeBytes: number; modifiedAt?: string } | undefined> => {
-  const pending = [root];
+): Promise<{ sizeBytes: number; modifiedAt?: string; sourceAt?: string } | undefined> => {
+  const pending = [{ path: root, generated: false }];
+  let sourceMs = 0;
   const deadline = Date.now() + 2_000;
   let inspected = 0;
   let sizeBytes = 0;
@@ -36,19 +37,21 @@ export const measureWorktreeTree = async (
   while (pending.length) {
     signal?.throwIfAborted();
     if (++inspected > 30_000 || Date.now() > deadline) return undefined;
-    const path = pending.pop()!;
+    const { path, generated } = pending.pop()!;
     const info = await lstat(path);
     if (info.isDirectory()) {
       for (const child of await readdir(path)) {
         if (path === root && child === ".git") continue;
-        pending.push(join(path, child));
+        pending.push({ path: join(path, child), generated: generated ||
+          /^(?:\.git|node_modules|\.next|\.turbo|\.venv|target|dist|build|coverage|\.cache|__pycache__)$/.test(child) });
       }
     } else {
       sizeBytes += info.size;
       modifiedMs = Math.max(modifiedMs, info.mtimeMs);
+      if (!generated && info.isFile() && !/(?:\.log|\.tmp|\.DS_Store)$/.test(path)) sourceMs = Math.max(sourceMs, info.mtimeMs);
     }
   }
-  return { sizeBytes, modifiedAt: modifiedMs ? new Date(modifiedMs).toISOString() : undefined };
+  return { sizeBytes, sourceAt: sourceMs ? new Date(sourceMs).toISOString() : undefined, modifiedAt: modifiedMs ? new Date(modifiedMs).toISOString() : undefined };
 };
 
 export const fingerprintWorktreeTree = async (root: string, options: {

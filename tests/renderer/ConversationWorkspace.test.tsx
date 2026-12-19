@@ -397,6 +397,25 @@ describe("ConversationWorkspace", () => {
       .toHaveValue("/work/project");
   });
 
+  it("loads known repository paths only on demand and scopes their chats to this device", async () => {
+    const api = installApi();
+    const paths = ["/work/project", "/old/worktree"];
+    const links = vi.fn().mockResolvedValue([{ root: paths[0], paths }]);
+    Object.assign(api, { worktreeRepositoryLinks: links });
+    render(<ConversationWorkspace targets={[target("codex", "Codex")]} />);
+    await screen.findByText("I found the failing step.");
+    expect(links).not.toHaveBeenCalled();
+    openConversationFilters();
+    const option = await screen.findByRole("option", { name: "project · Worktrees" });
+    expect(option).toHaveAttribute("title", paths[0]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Filter by workspace" }), {
+      target: { value: option.getAttribute("value") }
+    });
+    await waitFor(() => expect(api.listConversations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ workspacePaths: paths, historyDeviceId: "local" })
+    ));
+  });
+
   it("opens an ordinary conversation at its latest message", async () => {
     installApi();
     const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");

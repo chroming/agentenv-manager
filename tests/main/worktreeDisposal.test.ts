@@ -127,11 +127,13 @@ it("moves Trash without copying, releases the branch and restores staged/untrack
 });
 
 it("permanently empties a retained item and refuses restore afterward", async () => {
-  const { tree, service, common, admin } = await fixture();
+  const { tree, service, common, admin, repo } = await fixture();
+  expect(await service.repositoryLinks()).toEqual([{ root: repo, paths: [repo, tree] }]);
   const moved = await service.remove(await service.preview(common, tree, true, "trash"));
   expect((await service.listRecovery()).records.some((item) => item.id === moved.id)).toBe(true);
   const removed = await service.remove(await service.previewTrashDeletion(moved.id));
   expect(removed).toMatchObject({ mode: "permanent", status: "removed", pendingGitCleanup: false });
+  expect(await service.repositoryLinks()).toEqual([{ root: repo, paths: [repo, tree] }]);
   await expect(fs.lstat(admin)).rejects.toMatchObject({ code: "ENOENT" });
   expect((await service.listRecovery()).records.some((item) => item.id === moved.id)).toBe(false);
   await expect(service.restore(moved.id)).rejects.toThrow("cannot be restored");

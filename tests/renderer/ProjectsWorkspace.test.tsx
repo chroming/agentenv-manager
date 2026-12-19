@@ -166,6 +166,18 @@ afterEach(() => {
 });
 
 describe("ProjectsWorkspace", () => {
+  it("passes the selected folder to related views without another inspection", async () => {
+    const api = installApi();
+    const trees = vi.fn(), chats = vi.fn();
+    render(<ProjectsWorkspace targets={[target]} onOpenWorktrees={trees} onOpenConversations={chats} />);
+    await screen.findByRole("button", { name: "Open in OpenCode" });
+    fireEvent.click(screen.getByRole("button", { name: "Worktrees" }));
+    expect(trees).toHaveBeenCalledWith(expect.objectContaining({ rootPath: project.rootPath }));
+    fireEvent.click(screen.getByRole("button", { name: "More Workspace actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Conversations" }));
+    expect(chats).toHaveBeenCalledWith(expect.objectContaining({ rootPath: project.rootPath }));
+    expect(api.inspectProject).toHaveBeenCalledTimes(1);
+  });
   it("reuses a fresh snapshot when the page is reopened", async () => {
     const api = installApi();
     const first = render(<ProjectsWorkspace targets={[target]} />);

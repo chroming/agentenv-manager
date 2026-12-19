@@ -16,7 +16,7 @@ const documentSchema = z.object({ id: z.string().min(1).max(256), label: z.strin
 export const AnalysisSubjectSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("profile"), profileId: SafeIdSchema, targetId: z.string().min(1).max(200) }),
   z.object({ kind: z.literal("comparison"), runId: z.string().uuid() }),
-  z.object({ kind: z.literal("worktree"), commonDir: z.string().min(1).max(4096), path: z.string().min(1).max(4096) }),
+  z.object({ kind: z.literal("worktree"), titles: z.array(z.string().max(200)).max(10).optional(), commonDir: z.string().min(1).max(4096), path: z.string().min(1).max(4096) }),
   z.object({ kind: z.literal("duplicates"), objectId: z.string().max(1000).optional(), documents: z.array(documentSchema).min(2).max(10000) })
 ]);
 export interface AnalysisDependencies {
@@ -32,7 +32,11 @@ export const createAnalysisInputs = (deps: AnalysisDependencies) => async (raw: 
   const warnings: string[] = [];
   if (subject.kind === "worktree") {
     if (!deps.worktrees) throw new Error("Worktree analysis is unavailable.");
-    return deps.worktrees.readAnalysis(subject.commonDir, subject.path);
+    const result = await deps.worktrees.readAnalysis(subject.commonDir, subject.path);
+    if (subject.titles?.length) {
+      result.documents.splice(1, 0, { id: "task-hints", label: "User-selected local conversation titles (unverified purpose only)", content: JSON.stringify(subject.titles) });
+    }
+    return result;
   } else if (subject.kind === "duplicates") {
     documents.push(...subject.documents);
     warnings.push("Only the selected version preview is analyzed; no version is selected automatically.");

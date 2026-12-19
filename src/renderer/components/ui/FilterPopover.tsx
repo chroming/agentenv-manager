@@ -18,6 +18,7 @@ interface FilterPopoverProps {
   icon: ReactNode;
   label: string;
   summary?: string;
+  onOpen?(): void;
 }
 
 export const FilterPopover = ({
@@ -26,6 +27,7 @@ export const FilterPopover = ({
   className = "",
   icon,
   label,
+  onOpen,
   summary
 }: FilterPopoverProps) => {
   const [open, setOpen] = useState(false);
@@ -59,6 +61,7 @@ export const FilterPopover = ({
       width
     });
     setOpen(true);
+    onOpen?.();
   };
 
   useEffect(() => {

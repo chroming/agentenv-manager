@@ -71,6 +71,7 @@ import {
   DialogHeader,
   FilterPopover,
   FilterReset,
+  TextAction,
   CatalogToolbar,
   focusInitialActionMenuItem,
   IconButton,
@@ -534,7 +535,11 @@ const ConversationActionsMenu = ({
   );
 };
 
+type RepositoryGroup = { root: string; paths: string[] };
+
 export interface ConversationWorkspaceViewState {
+  repository?: RepositoryGroup;
+  deviceFilter?: string;
   items: ConversationSummary[];
   total: number;
   totalSizeBytes?: number;
@@ -562,6 +567,7 @@ export const ConversationWorkspace = ({
   onViewStateChange,
   openRequest,
   onOpenRequestHandled,
+  onWorktree,
   onOpenProject
 }: {
   targets: TargetInfo[];
@@ -569,6 +575,7 @@ export const ConversationWorkspace = ({
   onViewStateChange?(state: ConversationWorkspaceViewState): void;
   openRequest?: ConversationOpenRequest;
   onOpenRequestHandled?(requestId: number): void;
+  onWorktree?(path: string): void;
   onOpenProject?(project: ProjectSummary): void;
 }) => {
   const { t, formatDate, localeTag } = useI18n();
@@ -579,14 +586,15 @@ export const ConversationWorkspace = ({
   useEffect(() => { setLocationCopy("idle"); setLocationCopyError(""); }, [sourceLocationOpen]);
   const sourceLocationRef = useRef<HTMLElement>(null);
   useModalDialog({open:sourceLocationOpen,dialogRef:sourceLocationRef,onDismiss:()=>setSourceLocationOpen(false)});
-  const [deviceFilter, setDeviceFilter] = useState("");
+  const [deviceFilter, setDeviceFilter] = useState(initialViewState?.deviceFilter ?? "");
+  const [repository, setRepository] = useState(initialViewState?.repository);
+  const [repositories, setRepositories] = useState<RepositoryGroup[]>([]);
+  const linksRequested = useRef(false);
   const [includeTools, setIncludeTools] = useState(false);
   const [updatedAfter, setUpdatedAfter] = useState("");
-  const historyFilterRef = useRef({ deviceFilter, includeTools, updatedAfter });
-  historyFilterRef.current = { deviceFilter, includeTools, updatedAfter };
-  const historyStatusRef = useRef(historyStatus);
-  const historyFiltersChangedRef = useRef(false);
-  historyStatusRef.current = historyStatus;
+  const historyFilterRef = useRef({ deviceFilter, includeTools, updatedAfter, repository });
+  historyFilterRef.current = { deviceFilter, includeTools, updatedAfter, repository };
+  const scopePaths = (folder: string) => folder ? historyFilterRef.current.repository?.paths ?? [folder] : undefined;
   const [items, setItems] = useState<ConversationSummary[]>(
     () => initialViewState?.items ?? []
   );
@@ -654,6 +662,16 @@ export const ConversationWorkspace = ({
   const [moveError, setMoveError] = useState("");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [workspaceProjects, setWorkspaceProjects] = useState<Record<string, ProjectSummary>>({});
+  const [linkedPath, setLinkedPath] = useState<string>();
+  useEffect(() => {
+    setLinkedPath(undefined);
+    if (!sourceLocationOpen || !detail?.workspacePath || detail.origin?.deviceId !== "local" || !onWorktree) return;
+    let current = true;
+    void window.agentEnv.cachedWorktreeInventory?.().then(({ inventory }) => {
+      if (current && inventory?.entries.some((row) => !row.main && row.path === detail.workspacePath)) setLinkedPath(detail.workspacePath);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [sourceLocationOpen, detail?.id, detail?.workspacePath]);
   const [detailProject, setDetailProject] = useState<ProjectSummary>();
   const {
     states: freshnessStates,
@@ -702,6 +720,8 @@ export const ConversationWorkspace = ({
     query,
     agentFilter,
     workspaceFilter,
+    deviceFilter,
+    repository,
     sort,
     workspacePaths,
     agentCounts,
@@ -722,6 +742,8 @@ export const ConversationWorkspace = ({
     query,
     agentFilter,
     workspaceFilter,
+    deviceFilter,
+    repository,
     sort,
     workspacePaths,
     agentCounts,
@@ -810,7 +832,8 @@ export const ConversationWorkspace = ({
   useEffect(() => {
     let current = true;
     void Promise.all(workspacePaths.map(async (path) => {
-      const exact = projects.find((project) => project.exists && project.rootPath === path);
+      const exact = projects.find((project) => project.exists && project.rootPath === path && (project.deviceId ?? "local") === (deviceFilter || "local"));
+      if (deviceFilter && deviceFilter !== "local") return [path, exact] as const;
       if (exact) return [path, exact] as const;
       const match = await window.agentEnv.findProjectByPath(path).catch(() => undefined);
       return [path, match?.exists ? match : undefined] as const;
@@ -823,7 +846,7 @@ export const ConversationWorkspace = ({
     return () => {
       current = false;
     };
-  }, [projects, workspacePaths]);
+  }, [projects, workspacePaths, deviceFilter]);
 
   useEffect(() => {
     let current = true;
@@ -935,9 +958,9 @@ export const ConversationWorkspace = ({
             query: nextQuery || undefined,
             includeTools: historyFilterRef.current.includeTools || undefined,
             updatedAfter: historyFilterRef.current.updatedAfter || undefined,
-            historySourceIds: historyFilterRef.current.deviceFilter ? historyStatusRef.current?.config.sources.filter((s) => s.deviceId === historyFilterRef.current.deviceFilter).map((s) => s.id) ?? [] : undefined,
+            historyDeviceId: historyFilterRef.current.deviceFilter || undefined,
             agentIds: nextAgentFilter ? [nextAgentFilter] : undefined,
-            workspacePaths: nextWorkspaceFilter ? [nextWorkspaceFilter] : undefined,
+            workspacePaths: scopePaths(nextWorkspaceFilter),
             sort: nextSort === "recent" ? undefined : nextSort,
             limit
           });
@@ -954,7 +977,8 @@ export const ConversationWorkspace = ({
         result.totalSizeBytes ??
         nextItems.reduce((sum, item) => sum + (item.sizeBytes ?? 0), 0)
       );
-      if (result.workspacePaths) setWorkspacePaths(result.workspacePaths);
+      const paths = result.workspacePaths;
+      if (paths) setWorkspacePaths((old) => old.length === paths.length && old.every((v, i) => v === paths[i]) ? old : paths);
       if (result.agentCounts) setAgentCounts(result.agentCounts);
       if (result.lastRefreshedAt) {
         const refreshedAt = Date.parse(result.lastRefreshedAt);
@@ -985,12 +1009,10 @@ export const ConversationWorkspace = ({
       const result = await window.agentEnv.listConversations({
         includeTools: historyFilterRef.current.includeTools || undefined,
         updatedAfter: historyFilterRef.current.updatedAfter || undefined,
-        historySourceIds: historyFilterRef.current.deviceFilter ? historyStatusRef.current?.config.sources.filter((s) => s.deviceId === historyFilterRef.current.deviceFilter).map((s) => s.id) ?? [] : undefined,
+        historyDeviceId: historyFilterRef.current.deviceFilter || undefined,
         query: queryRef.current || undefined,
         agentIds: agentFilterRef.current ? [agentFilterRef.current] : undefined,
-        workspacePaths: workspaceFilterRef.current
-          ? [workspaceFilterRef.current]
-          : undefined,
+        workspacePaths: scopePaths(workspaceFilterRef.current),
         sort: sortRef.current === "recent" ? undefined : sortRef.current,
         offset: items.length,
         limit: conversationPageSize
@@ -1091,10 +1113,11 @@ export const ConversationWorkspace = ({
       } finally {
         if (active) setLoading(false);
       }
-      if (active && result) {
+      if (active && result && result.historyStatus?.config.enabled !== false) {
+        const scoped = queryRef.current || agentFilterRef.current || workspaceFilterRef.current || historyFilterRef.current.deviceFilter;
         void refresh(
           "page-entry",
-          Boolean(result.refreshRequired || result.total === 0)
+          Boolean(result.refreshRequired || (!scoped && result.total === 0))
         );
       }
     })();
@@ -1115,11 +1138,14 @@ export const ConversationWorkspace = ({
     skipNextQueryEffectRef.current =
       queryRef.current !== nextQuery ||
       Boolean(agentFilterRef.current) ||
+      Boolean(deviceFilter || includeTools || updatedAfter) ||
       Boolean(workspaceFilterRef.current) ||
       sortRef.current !== "recent";
     queryRef.current = nextQuery;
     agentFilterRef.current = "";
     workspaceFilterRef.current = "";
+    historyFilterRef.current = { deviceFilter: "", includeTools: false, updatedAfter: "", repository: undefined };
+    setDeviceFilter(""); setRepository(undefined); setIncludeTools(false); setUpdatedAfter("");
     sortRef.current = "recent";
     setQuery(nextQuery);
     setAgentFilter("");
@@ -1185,7 +1211,7 @@ export const ConversationWorkspace = ({
         });
     }, 220);
     return () => window.clearTimeout(timeout);
-  }, [agentFilter, query, sort, workspaceFilter]);
+  }, [agentFilter, query, sort, workspaceFilter, deviceFilter, includeTools, updatedAfter]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -1398,12 +1424,6 @@ export const ConversationWorkspace = ({
     targets.find((target) => target.id === detail.agentId)
       ?.conversationCapabilities.openOriginal.state === "available"
   );
-  useEffect(() => {
-    if (!deviceFilter && !includeTools && !updatedAfter && !historyFiltersChangedRef.current) return;
-    historyFiltersChangedRef.current = true;
-    invalidateConversationListPrefetch();
-    void loadList().catch((e) => setError(String(e)));
-  }, [deviceFilter, includeTools, updatedAfter]);
   useEffect(() => {
     if (!historyStatus?.running && !refreshBusy) return;
     const timer = window.setInterval(() => { void loadList().catch(() => undefined); }, 2000);
@@ -1626,9 +1646,18 @@ export const ConversationWorkspace = ({
                   className="conversation-filter-popover"
                   icon={<ListFilter size={15} />}
                   label={t("Filter conversations")}
+                  summary={repository?.root || workspaceFilter || undefined}
+                  onOpen={() => {
+                    if (linksRequested.current || !window.agentEnv.worktreeRepositoryLinks) return;
+                    linksRequested.current = true;
+                    void window.agentEnv.worktreeRepositoryLinks().then(setRepositories).catch(() => { linksRequested.current = false; });
+                  }}
                 >
                   <div className="catalog-filter-fields">
-                    <SelectField label={t("Device")} value={deviceFilter} onChange={(e) => setDeviceFilter(e.currentTarget.value)}>
+                    <SelectField label={t("Device")} value={deviceFilter} onChange={(e) => {
+                      setDeviceFilter(e.currentTarget.value);
+                      setRepository(undefined); setWorkspaceFilter("");
+                    }}>
                       <option value="">{t("All devices")}</option>
                       {[...new Map(historyStatus?.availableSources.map((s) => [s.deviceId, s.deviceName]) ?? []).entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                     </SelectField>
@@ -1655,10 +1684,24 @@ export const ConversationWorkspace = ({
                     <SelectField
                       label={t("Workspace")}
                       aria-label={t("Filter by workspace")}
+                      title={repository?.root || workspaceFilter || undefined}
                       value={workspaceFilter}
-                      onChange={(event) => setWorkspaceFilter(event.target.value)}
+                      onChange={(event) => {
+                        const value = event.currentTarget.value;
+                        const group = repositories.find((item) => "repo:" + item.root === value);
+                        setRepository(group);
+                        if (group) setDeviceFilter("local");
+                        setWorkspaceFilter(value);
+                      }}
                     >
                       <option value="">{t("All workspaces")}</option>
+                      {workspaceFilter && !workspacePaths.includes(workspaceFilter) && !repositories.some((item) => "repo:" + item.root === workspaceFilter) &&
+                        <option value={workspaceFilter}>{workspaceName(repository?.root ?? workspaceFilter)}</option>}
+                      {(!deviceFilter || deviceFilter === "local") && repositories.length > 0 && <optgroup label={t("Local repositories and Worktrees")}>
+                        {repositories.map(({ root }) => <option key={root} title={root} value={"repo:" + root}>
+                          {workspaceName(root)} · {t("Worktrees")}
+                        </option>)}
+                      </optgroup>}
                       {projectWorkspacePaths.length > 0 ? (
                         <optgroup label={t("Workspaces")}>
                           {projectWorkspacePaths.map((path) => (
@@ -1680,7 +1723,7 @@ export const ConversationWorkspace = ({
                       disabled={!agentFilter && !workspaceFilter && !deviceFilter && !includeTools && !updatedAfter}
                       onReset={() => {
                         setAgentFilter("");
-                        setWorkspaceFilter("");
+                        setWorkspaceFilter(""); setRepository(undefined);
                         setDeviceFilter(""); setIncludeTools(false); setUpdatedAfter("");
                       }}
                     />
@@ -1741,7 +1784,10 @@ export const ConversationWorkspace = ({
                       : t("No conversations indexed")}
                   </strong>
                   <span>
-                    {agentFilter && !query && !workspaceFilter
+                    {workspaceFilter && !query ? <TextAction title={repository?.root || workspaceFilter}
+                      onClick={() => { setRepository(undefined); setWorkspaceFilter(""); setDeviceFilter(""); }}>
+                      {workspaceName(repository?.root || workspaceFilter)} · {t("All workspaces")}
+                    </TextAction> : agentFilter && !query
                       ? t("No supported local history was found for this Agent.")
                       : query || agentFilter || workspaceFilter
                       ? t("Try another search.")
@@ -2188,7 +2234,7 @@ export const ConversationWorkspace = ({
           <DialogBody><dl className="history-location-fields">
             <dt>{t("Device")}</dt><dd>{detail.origin?.deviceName ?? t("This Mac")}</dd>
             <dt>{t("Connection")}</dt><dd className="selectable">{detail.origin?.connection ?? t("Local history")}</dd>
-            <dt>{t("Working directory")}</dt><dd className="selectable">{detail.workspacePath ?? t("Unavailable")}</dd>
+            <dt>{t("Working directory")}</dt><dd className="selectable">{detail.workspacePath ?? t("Unavailable")} {linkedPath === detail.workspacePath && linkedPath && <Button onClick={() => onWorktree?.(linkedPath)}>{t("View Worktree")}</Button>}</dd>
             <dt>{t("Session ID")}</dt><dd className="selectable">{detail.sourceId}</dd>
             <dt>{t("History file")}</dt><dd className="selectable">{detail.origin?.historyPath ?? t("Unavailable")}</dd>
             <dt>{t("Messages")}</dt><dd>{detail.messageCount}</dd>

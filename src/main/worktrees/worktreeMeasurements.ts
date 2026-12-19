@@ -41,7 +41,7 @@ export const createWorktreeMeasurements = (
           if (!current()) return;
           cache.set(entry.path, { at: Date.now(), value });
           const entries = snapshot.entries.map((row) => row.path === entry.path && row.commonDir === entry.commonDir
-            ? { ...row, sizeBytes: value?.sizeBytes, modifiedAt: value?.modifiedAt, measurementPending: false } : row);
+            ? { ...row, sizeBytes: value?.sizeBytes, modifiedAt: value?.modifiedAt, sourceAt: value?.sourceAt, measurementPending: false } : row);
           snapshot = { ...snapshot, entries, measuring: entries.some((row) => row.measurementPending), measurementRevision: (snapshot.measurementRevision ?? 0) + 1 };
           if (snapshot.measuring && performance.now() - lastPublished < 100) continue;
           lastPublished = performance.now();

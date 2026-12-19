@@ -395,6 +395,7 @@ export const createConversationService = async (options: {
     historyStatus: history.status,
     configureHistory: history.configure,
     list: async (input = {}) => {
+      if (input.localActivity && !history.enabled()) return { items: [], total: 0, localActivity: [] };
       const scope = history.allowedIds().filter((id) => !input.historySourceIds || input.historySourceIds.includes(id));
       const result = await listIndexed({
         ...input,

@@ -13,6 +13,11 @@ const ordered = (entries: WorktreeEntry[], sort: WorktreeSort) =>
   sortWorktreeGroups([["app", entries]], sort)[0][1].map((item) => item.path);
 
 describe("Worktree display sorting", () => {
+  it("does not mistake absent activity for old activity", () => {
+    const rows = [entry("a", { sizeBytes: 100 }), entry("b", { sizeBytes: 100, sourceAt: "2020-01-01" }),
+      entry("c", { sizeBytes: 100, sourceAt: "2020-01-01", conversationAt: new Date().toISOString() })];
+    expect(ordered(rows, "priority")[0]).toBe("/worktrees/b");
+  });
   it("exposes the exact group values used for ordering, excluding main and incomplete measurements", () => {
     const rows = [entry("main", { main: true, sizeBytes: 99999 }),
       entry("zero", { sizeBytes: 0, modifiedAt: "2026-09-01" }),

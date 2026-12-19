@@ -151,6 +151,10 @@ export interface AgentEnvApi {
   cancelWorktreeScan(): Promise<void>;
   addWorktreeScanRoot(path: string): Promise<void>;
   removeWorktreeScanRoot(path: string): Promise<void>;
+  worktreeRepositoryLinks(): Promise<Array<{ root: string; paths: string[] }>>;
+  worktreeCommitTime(common: string, path: string, head: string): Promise<string | undefined>;
+  inspectWorktreeArtifacts(commonDir: string, path: string): Promise<import("./worktrees").WorktreeArtifact[]>;
+  trashWorktreeArtifact(token: string): Promise<void>;
   setWorktreeKeep(commonDir: string, path: string, reason?: string): Promise<void>;
   setWorktreeRepositoryKeep(commonDir: string, reason?: string): Promise<void>;
   setWorktreeIntegrationRef(commonDir: string, ref?: string): Promise<void>;
@@ -533,6 +537,8 @@ export interface ConversationReadInput {
 }
 
 export interface ConversationListInput {
+  historyDeviceId?: string;
+  localActivity?: boolean;
   updatedAfter?: string;
   historySourceIds?: string[];
   includeTools?: boolean;
@@ -558,6 +564,7 @@ export interface ConversationSearchInput {
 }
 
 export interface ConversationListResult {
+  localActivity?: Array<{ path: string; updatedAt: string }>;
   historyStatus?: import("./conversationSearch").HistorySearchStatus;
   items: ConversationSummary[];
   total: number;

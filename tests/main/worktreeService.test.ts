@@ -4,11 +4,20 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createWorktreeService as makeWorktreeService, parseWorktreeList, type WorktreeService } from "../../src/main/worktrees/worktreeService";
+import { createWorktreeService as makeWorktreeService, groupRepositoryLinks, parseWorktreeList, type WorktreeService } from "../../src/main/worktrees/worktreeService";
 import { createGitCommandRunner } from "../../src/main/skillSources/gitCommandRunner";
 import { findExecutable } from "../../src/main/executableDiscovery";
 import type { ProjectStore } from "../../src/main/projects/projectStore";
 import * as snapshot from "../../src/main/worktrees/worktreeSnapshot";
+
+it("links retained and removed worktree paths without guessing ownership of reused paths", () => {
+  const root = resolve("a");
+  const other = resolve("b");
+  const reused = resolve("reused");
+  expect(groupRepositoryLinks([{ repositoryPath: other, path: reused }, { repositoryPath: root, path: resolve("current") }],
+    [{ repositoryPath: root, path: reused }, { repositoryPath: root, path: resolve("old") }]))
+    .toEqual([{ root, paths: [root, resolve("current"), resolve("old")] }]);
+});
 
 const run = promisify(execFile);
 const roots: string[] = [];
@@ -52,6 +61,44 @@ const fixture = async () => {
 };
 
 describe("worktree inventory and cleanup", () => {
+  it("expires a temporary exclusion without changing a permanent decision", async () => {
+    const { linked, service } = await fixture();
+    const entry = (await service.inventory()).entries.find((row) => row.path === linked)!;
+    const read = async () => (await service.inventory()).entries.find((row) => row.path === linked);
+    expect(await service.commitTime(entry.commonDir, linked, entry.head!)).toBeTruthy();
+    await service.setKeep(entry.commonDir, linked, "until:" + (Date.now() + 86400000));
+    expect((await read())?.keptReason).toBeTruthy();
+    await service.setKeep(entry.commonDir, linked, "until:1");
+    expect((await read())?.keptReason).toBeUndefined();
+    await service.setKeep(entry.commonDir, linked, "Kept by user");
+    expect((await read())?.keptReason).toBe("Kept by user");
+  });
+  it("offers only ignored generated folders and binds system Trash to the inspected tree", async () => {
+    const { linked, service } = await fixture();
+    const modules = join(linked, "node_modules");
+    await mkdir(modules);
+    await writeFile(join(linked, "package.json"), "{}");
+    await writeFile(join(modules, ".package-lock.json"), "{}");
+    const { commonDir } = (await service.inventory()).entries.find(row => row.path === linked)!;
+    expect(await service.inspectArtifacts(commonDir, linked)).toEqual([]);
+    await writeFile(join(linked, ".gitignore"), "node_modules/\n");
+    const [first] = await service.inspectArtifacts(commonDir, linked);
+    expect(first?.name).toBe("node_modules");
+    const move = vi.fn(async () => {});
+    await writeFile(join(modules, "user.txt"), "edit");
+    await expect(service.trashArtifact(first.token, move)).rejects.toThrow();
+    expect(move).not.toHaveBeenCalled();
+    await mkdir(join(modules, ".git"));
+    expect(await service.inspectArtifacts(commonDir, linked)).toEqual([]);
+    await rm(join(modules, ".git"), { recursive: true });
+    const [next] = await service.inspectArtifacts(commonDir, linked);
+    await service.trashArtifact(next.token, move);
+    expect(move).toHaveBeenCalledWith(modules);
+    await expect(service.trashArtifact(next.token, move)).rejects.toThrow();
+    await run("git", ["-C", linked, "add", "-f", "node_modules/user.txt"]);
+    expect(await service.inspectArtifacts(commonDir, linked)).toEqual([]);
+  });
+
   it("omits registered directories that are confirmed missing rather than listing unusable cleanup rows", async () => {
     const { linked, service } = await fixture();
     await service.inventory();

@@ -17,6 +17,19 @@ const size = (entry: WorktreeEntry) =>
   entry.sizeBytes !== undefined && Number.isFinite(entry.sizeBytes) && entry.sizeBytes >= 0
     ? entry.sizeBytes : undefined;
 
+export const lastActivity = (entry: WorktreeEntry) =>
+  [entry.sourceAt, entry.conversationAt].filter((value): value is string => Boolean(value && Number.isFinite(Date.parse(value))))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+
+// Display ordering only. Never used to authorize or select a directory.
+const priority = (row: WorktreeEntry) => {
+  const activity = lastActivity(row);
+  const days = activity ? Math.max(0, (Date.now() - Date.parse(activity)) / 86400000) : 0;
+  const evidence = row.integration?.merged ? 2 : 1;
+  const risk = row.workspaceSaved || row.changes.length || row.detached || row.localContentUncertain ? 0.25 : 1;
+  return rank(row) >= 2 ? -1 : (size(row) ?? 0) * (1 + Math.min(days, 90) / 10) * evidence * risk;
+};
+
 const rank = (entry: WorktreeEntry) => {
   if (entry.state === "kept" || entry.keptReason || entry.locked) return 2;
   if (entry.cleanupReviewAvailable) return 0;
@@ -34,7 +47,8 @@ export const sortWorktreeGroups = (
 ): Array<[string, WorktreeEntry[]]> => {
   const compareEntries = (left: WorktreeEntry, right: WorktreeEntry) => {
     if (left.main !== right.main) return left.main ? -1 : 1;
-    const order = sort === "size-desc" ? compareMetric(size(left), size(right))
+    const order = sort === "priority" ? priority(right) - priority(left)
+      : sort === "size-desc" ? compareMetric(size(left), size(right))
       : sort === "modified-desc" || sort === "modified-asc"
         ? compareMetric(modified(left), modified(right), sort === "modified-asc")
         : sort === "status" ? rank(left) - rank(right) : 0;
@@ -54,6 +68,7 @@ export const sortWorktreeGroups = (
 export const worktreeGroupMetric = (entries: WorktreeEntry[], sort: WorktreeSort) => {
   const linked = entries.filter((entry) => !entry.main);
   if (!linked.length || sort === "name") return undefined;
+  if (sort === "priority") return Math.max(...linked.map(priority));
   if (sort === "status") return Math.min(...linked.map(rank));
   const values = linked.map(sort === "size-desc" ? size : modified);
   // A partial measurement is not a trustworthy group total or time range.

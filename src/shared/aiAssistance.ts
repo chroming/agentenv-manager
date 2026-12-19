@@ -10,7 +10,7 @@ export interface AIAnalysisDocument { id: string; label: string; content: string
 export type AIAnalysisSubject =
   | { kind: "profile"; profileId: string; targetId: string }
   | { kind: "comparison"; runId: string }
-  | { kind: "worktree"; commonDir: string; path: string }
+  | { kind: "worktree"; titles?: string[]; commonDir: string; path: string }
   | { kind: "duplicates"; objectId?: string; documents: AIAnalysisDocument[] };
 export interface AIAnalysisCoverage { total: number; included: number; truncated: number; omitted: number }
 export interface AIAnalysisRecord extends AIResultQuality {

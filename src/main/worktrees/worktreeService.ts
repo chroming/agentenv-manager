@@ -23,6 +23,7 @@ import { copyWorktreeVerified, fingerprintWorktreeTree, hashWorktreeTree, measur
 import { findRepositoryAncestor, repositoryDiscoveryDirectories, repositoryDiscoveryIssue, worktreeDiscoveryCandidates, WORKTREE_SCAN_SKIP_DIRECTORIES } from "./worktreeDiscovery";
 import { readWorktreeAnalysis } from "./worktreeAnalysis";
 import { createWorktreeInventoryCache } from "./worktreeInventoryCache";
+import { createArtifactReview } from "./worktreeArtifacts";
 import { createWorktreeMeasurements } from "./worktreeMeasurements";
 import {
   ACTIVE_WORKTREE_LOCKS, PAUSED_WORKTREE_MARKERS, assertNoWorktreeWriter, readIntegration, readMainGitState, readRepositoryRefs, readWorktreeGitState,
@@ -122,6 +123,30 @@ export const parseWorktreeList = (output: string): GitWorktree[] => output
     };
   });
 
+export function groupRepositoryLinks(
+  current: Pick<WorktreeEntry, "path" | "repositoryPath">[],
+  removed: Pick<WorktreeEntry, "path" | "repositoryPath">[]
+) {
+  const roots = new Map<string, Set<string>>();
+  const owners = new Map<string, Set<string>>();
+  for (const { repositoryPath, path } of [...current, ...removed]) {
+    if (!isAbsolute(repositoryPath) || !isAbsolute(path)) continue;
+    for (const folder of [repositoryPath, path]) {
+      if (!owners.has(folder)) owners.set(folder, new Set());
+      owners.get(folder)!.add(repositoryPath);
+    }
+  }
+  for (const [folder, repositories] of owners) {
+    // A reused path cannot reliably identify which checkout an old chat belonged to.
+    if (repositories.size !== 1) continue;
+    const root = [...repositories][0];
+    if (!roots.has(root)) roots.set(root, new Set());
+    roots.get(root)!.add(folder);
+  }
+  return Array.from(roots, ([root, paths]) => ({ root, paths: [...paths] }))
+    .filter((group) => group.paths.length > 1 && group.paths.includes(group.root));
+}
+
 const keepKey = (commonDir: string, path: string) =>
   createHash("sha256").update(commonDir).update("\0").update(path).digest("hex");
 
@@ -139,6 +164,10 @@ export class WorktreeScanCancelledError extends Error {
 
 export interface WorktreeService {
   dispose(): Promise<void>;
+  repositoryLinks(): Promise<Array<{ root: string; paths: string[] }>>;
+  commitTime(common: string, path: string, head: string): Promise<string | undefined>;
+  inspectArtifacts: ReturnType<typeof createArtifactReview>["preview"];
+  trashArtifact: ReturnType<typeof createArtifactReview>["trash"];
   onInventoryChanged(listener: (inventory: WorktreeInventory) => void): () => void;
   cachedInventory(): Promise<{ inventory?: WorktreeInventory; fresh: boolean; scanning: boolean }>;
   inventory(mode?: "background"): Promise<WorktreeInventory>;
@@ -248,6 +277,7 @@ export const createWorktreeService = ({
     repositoryKeptReason?: string,
     lightweight = false
   ): Promise<WorktreeEntry> => {
+    if (keptReason?.startsWith("until:") && Number(keptReason.slice(6)) <= Date.now()) keptReason = undefined;
     keptReason ??= repositoryKeptReason;
     const path = resolve(registration.path);
     const reasons: string[] = [];
@@ -458,7 +488,34 @@ export const createWorktreeService = ({
       savedWorkspace, gitFingerprint: gitState.fingerprint };
   };
 
+  const artifacts = createArtifactReview(async (common, root) => {
+    if (!await isKnownCandidate(common, root)) throw new Error("Refresh Worktrees before inspecting generated files.");
+    const repo = await readRepository(common);
+    const entry = await findEntry(common, root, repo, true);
+    if (entry.main || entry.locked || entry.keptReason || !entry.exists || entry.submodules ||
+        repo.entries.some((other) => other.path !== root && isWithin(root, other.path)) ||
+        (await projectStore.listLocalRootPaths()).some((folder) => folder !== root && isWithin(root, folder))) {
+      throw new Error("Protected or nested workspace. No generated files were moved.");
+    }
+    return repo.runner;
+  });
   const service: WorktreeService = {
+    async repositoryLinks() {
+      const entries = (await inventoryCache.read()).inventory?.entries ?? [];
+      return groupRepositoryLinks(entries, await disposal.removedLinks());
+    },
+    async commitTime(common, path, head) {
+      if (!await isKnownCandidate(common, path) || !/^[0-9a-f]{40,64}$/.test(head)) return;
+      const runner = await git();
+      const entries = await readRegistration(runner, common);
+      if (!entries.some((item) => item.path === path && item.head === head)) return;
+      const result = await readGit(runner, ["show", "-s", "--no-show-signature", "--format=%cI", head, "--"],
+        { cwd: common, timeoutMs: 3000, maxOutputBytes: 1024, env: { GIT_NO_LAZY_FETCH: "1" } });
+      const when = Date.parse(result.stdout.trim());
+      return Number.isFinite(when) ? new Date(when).toISOString() : undefined;
+    },
+    inspectArtifacts: artifacts.preview,
+    trashArtifact: artifacts.trash,
     dispose: async () => {
       disposed = true;
       measurementQueue.cancel();
@@ -551,8 +608,13 @@ export const createWorktreeService = ({
             if (!isMissingFileError(error)) issues.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
+        const workspaceAliases: Record<string, string> = {};
+        const workspaceRoots = new Set(projects);
         const canonicalRoots = async (roots: string[]) => [...new Set(await Promise.all(
-          roots.map((root) => realpath(root).catch((error) => {
+          roots.map((root) => realpath(root).then((path) => {
+            if (workspaceRoots.has(root) && path !== root) workspaceAliases[root] = path;
+            return path;
+          }).catch((error) => {
             if (!isMissingFileError(error)) issues.push(`${root}: ${error instanceof Error ? error.message : String(error)}`);
             return resolve(root);
           }))
@@ -708,12 +770,14 @@ export const createWorktreeService = ({
             }
           }
         }
+        for (const entry of entries) entry.workspaceSaved = projects.some((folder) => isWithin(entry.path, folder));
         const presentEntries = entries.filter((entry) => entry.exists || entry.pathAvailability === "unknown");
         const visiblePaths = new Set(presentEntries.map((entry) => entry.path));
         for (const path of measurements.keys()) if (!visiblePaths.has(path)) measurements.delete(path);
         if (!reuseRepositories) lastDiscoveryAt = Date.now();
         return measurementQueue.prepare({
           scanRoots, configuredRoots, builtinRoots: [...new Set(builtinRoots)], entries: presentEntries, issues,
+          ...(Object.keys(workspaceAliases).length ? { workspaceAliases } : {}),
           incomplete: issues.length > 0,
           scannedAt: new Date().toISOString()
         }, mode === "background");
@@ -1204,5 +1268,6 @@ export const createWorktreeService = ({
   service.setIntegrationRef = guard(service.setIntegrationRef, true);
   service.remove = guard(service.remove);
   service.restore = guard(service.restore);
+  service.trashArtifact = guard(service.trashArtifact);
   return service;
 };

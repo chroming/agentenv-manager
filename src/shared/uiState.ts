@@ -5,7 +5,7 @@ import { CatalogViewsSchema } from "./catalogViews";
 const uniqueIds = (ids: string[]) => [...new Set(ids)];
 
 export const WorktreeSortSchema = z.enum([
-  "name", "modified-desc", "modified-asc", "size-desc", "status"
+  "priority", "name", "modified-desc", "modified-asc", "size-desc", "status"
 ]);
 export type WorktreeSort = z.infer<typeof WorktreeSortSchema>;
 
@@ -16,6 +16,7 @@ export const UiStateSchema = z.object({
   profileOrder: z.array(SafeIdSchema).default([]),
   agentOrder: z.array(SafeIdSchema).default([]),
   workspaceOrder: z.array(SafeIdSchema).default([]),
+  worktreeBaseline: z.array(z.string()).optional(),
   worktreeSort: WorktreeSortSchema.optional(),
   worktreeCollapsedRepositories: z.array(z.string()).optional(),
   catalogViews: CatalogViewsSchema.optional(),

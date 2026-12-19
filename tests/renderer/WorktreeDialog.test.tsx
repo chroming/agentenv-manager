@@ -76,6 +76,45 @@ afterEach(() => {
 });
 
 describe("WorktreeDialog", () => {
+  it("scopes a Workspace to its repository, not similarly named folders", async () => {
+    const api = installApi();
+    api.inventoryWorktrees.mockResolvedValue({ ...inventory, workspaceAliases: { "/alias": clean.repositoryPath + "/src" }, entries: [clean, {
+      ...dirty, repositoryPath: clean.repositoryPath + "-old", commonDir: "/other/.git"
+    }] });
+    render(<WorktreeWorkspace initialRepository="/alias" />);
+    await screen.findByText(clean.path);
+    expect(screen.queryByText(dirty.path)).toBeNull();
+    expect(api.previewWorktreeCleanup).not.toHaveBeenCalled();
+  });
+  it("only opens exact local conversations and requires explicit selection before moving artifacts", async () => {
+    const api = installApi();
+    const open = vi.fn();
+    const trash = vi.fn().mockResolvedValue(undefined);
+    const inspect = vi.fn().mockResolvedValue([{ name: ".next", sizeBytes: 22, token: "ticket" }]);
+    const local = { id: "local", title: "Local task", origin: { deviceId: "local" }, workspacePath: clean.path,
+      updatedAt: inventory.scannedAt, agentName: "Agent" };
+    Object.assign(api, {
+      inspectWorktreeArtifacts: inspect, trashWorktreeArtifact: trash,
+      conversationHistoryStatus: async () => ({ config: { enabled: true, sources: [{ id: "one", deviceId: "local" }] } }),
+      listConversations: async () => ({ items: [local, { ...local, title: "Similar", workspacePath: clean.path + "-2" },
+        { ...local, title: "Remote", origin: { deviceId: "remote" } }] })
+    });
+    render(<WorktreeWorkspace onConversation={open} />);
+    fireEvent.click(await screen.findByRole("button", { name: "clean" }));
+    fireEvent.click(await screen.findByText("Local task"));
+    expect(open).toHaveBeenCalledWith(local, "");
+    expect(screen.queryByText("Remote")).toBeNull();
+    expect(screen.queryByText("Similar")).toBeNull();
+    expect(inspect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Inspect generated files"));
+    const checkbox = await screen.findByRole("checkbox", { name: /\.next/ });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(trash).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Move selected folders to system Trash"));
+    await waitFor(() => expect(trash).toHaveBeenCalledWith("ticket"));
+    expect(api.removeWorktree).not.toHaveBeenCalled();
+  });
   it("marks a timed-out item honestly and continues independent selected Worktrees", async () => {
     const api = installApi();
     api.previewWorktreeCleanup.mockImplementation(async (_common, path) => ({ ...preparedPreview(path === clean.path ? clean : dirty), mode: "permanent" }));
@@ -728,10 +767,10 @@ describe("WorktreeDialog", () => {
     expect(within(row).getByRole("button", { name: "Move to Trash..." })).toBeEnabled();
     expect(api.removeWorktree).not.toHaveBeenCalled();
   });
-  it("shows file modification times in the default list without mistaking scan time for file age", async () => {
+  it("shows activity excluding build output in the default list without mistaking scan time for file age", async () => {
     const api = installApi();
     api.inventoryWorktrees.mockResolvedValue({ ...inventory, entries: [
-      { ...clean, modifiedAt: "2025-04-12T10:30:00Z" }, dirty
+      { ...clean, sourceAt: "2025-04-12T10:30:00Z", modifiedAt: "2026-04-12T10:30:00Z" }, dirty
     ] });
     render(<WorktreeWorkspace />);
     await screen.findByText(clean.path);
@@ -740,12 +779,12 @@ describe("WorktreeDialog", () => {
     expect(screen.queryByRole("button", { name: /^Remove selected/ })).not.toBeInTheDocument();
     const cleanRow = screen.getByText(clean.path).closest(".ui-resource-row")! as HTMLElement;
     const dirtyRow = screen.getByText(dirty.path).closest(".ui-resource-row")! as HTMLElement;
-    expect(within(cleanRow).getByLabelText(/^Last modified:/)).toBeInTheDocument();
-    expect(within(cleanRow).getByLabelText(/^Last modified:/).getAttribute("aria-label")).toContain("2025");
+    expect(within(cleanRow).getByLabelText(/^Worktree activity:/)).toBeInTheDocument();
+    expect(within(cleanRow).getByLabelText(/^Worktree activity:/).getAttribute("aria-label")).toContain("2025");
     expect(within(cleanRow).getByLabelText("Size: 1.0 KB")).toBeInTheDocument();
-    expect(within(dirtyRow).getByLabelText("Last modified: Unavailable")).toBeInTheDocument();
+    expect(within(dirtyRow).getByLabelText("Worktree activity: Unavailable")).toBeInTheDocument();
     expect(within(dirtyRow).getByRole("checkbox")).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Sort Worktrees: Name" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sort Worktrees: Cleanup priority" })).toBeInTheDocument();
     expect(api.previewWorktreeCleanup).not.toHaveBeenCalled();
   });
   it("filters batch-eligible trees separately from individual review without loosening selection safety", async () => {
@@ -1022,8 +1061,10 @@ describe("WorktreeDialog", () => {
       mode: "trash" as const, previewId: path, entry: path === clean.path ? clean : second, fingerprint: "b".repeat(64),
       checkedAt: inventory.scannedAt, backupRequired: false, forceRequired: false, savedWorkspace: false
     }));
-    api.removeWorktree.mockResolvedValueOnce({ status: "removed", sourceSizeBytes: 1024, reclaimedSizeBytes: 1024 })
-      .mockRejectedValueOnce(new Error("Changed after review"));
+    api.removeWorktree.mockImplementation(async (preview) => {
+      if (preview.entry.path === second.path) throw new Error("Changed after review");
+      return { status: "removed", sourceSizeBytes: 1024, reclaimedSizeBytes: 1024 };
+    });
     render(<WorktreeWorkspace />);
     await screen.findByText(clean.path);
     selectWorktrees();
@@ -1311,7 +1352,7 @@ describe("WorktreeDialog", () => {
     expect(screen.getByLabelText("Size: 1 B")).toBeInTheDocument();
     const cleanSelection = within(screen.getByText(clean.path).closest(".ui-resource-row")! as HTMLElement).getByRole("checkbox");
     fireEvent.click(cleanSelection);
-    fireEvent.click(screen.getByRole("button", { name: "Sort Worktrees: Name" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sort Worktrees: Cleanup priority" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "Largest size" }));
     expect(onUpdateUiState).toHaveBeenCalledWith({ worktreeSort: "size-desc" });
     expect(cleanSelection).toBeChecked();

@@ -270,6 +270,18 @@ Quick Open is a navigation accelerator, not a second command model.
 A Workspace is a device-local reference to a real working directory. It is not an
 AgentEnv-owned copy of the folder and does not require Git.
 
+Related Conversations use the exact folder and device, never a same-named folder
+on another machine. Repository filters use only known local checkout paths from
+the Worktree inventory and verified disposal records. Ambiguous paths are omitted.
+These associations are for navigation only: they neither grant file access nor
+trigger Git discovery, enable indexing or authorize cleanup.
+
+Agent and Skill details distinguish Profile references, observed installations,
+cached Workspace content matches and last-applied records. A deployment record
+does not prove current runtime availability. Inspecting a remote record must
+not contact the device. Checking differences uses the existing Apply preview
+for just the requested Agent and never applies changes.
+
 Worktrees is a separate local inventory beside Workspaces. Its saved scan locations
 and keep decisions are device-local and do not create Workspace references. The
 inventory includes existing common worktree locations (Superpowers, Codex, Claude,
@@ -382,6 +394,23 @@ metadata; it never hashes or measures the complete working directory. Its explic
 fingerprint scope is not whole-content equality. Unknown size/date remains optional
 and cannot delay confirmation. Remove captures exact current content and size only
 after explicit confirmation; no background metric authorizes a destructive act.
+Cleanup priority orders repositories by their highest-priority visible tree and
+rows by estimated space, activity and Git/Workspace evidence. The score is never
+an authorization or a claim of safety. Until measurement finishes, names remain
+stable. Activity uses exact-path enabled local history and file times excluding
+common generated folders; unavailable history does not imply inactivity. Only an
+explicit user choice may attach recent titles to a manual AI request. No cleanup
+or measurement operation sends any model request. Temporary exclusions expire
+on the next scan after their deadline. Only successful removals from a complete
+inventory establish a device-local baseline for newly discovered paths.
+
+Generated-folder review is opt-in and independent of whole-tree removal.
+Only recognized direct children with a project manifest, generator marker,
+Git ignore evidence and no tracked files are offered. Nothing is preselected.
+Revalidate registration and directory fingerprints before moving a selected
+folder to the OS Trash; never permanently delete it or include it in an AEM
+Trash purge. The size is logical, not guaranteed free space.
+
 Changing roots or removing/restoring worktrees invalidates cached inventory. Keep and
 integration decisions invalidate freshness without requiring directory rediscovery.
 Explicitly stopping a scan is a normal cancellation,

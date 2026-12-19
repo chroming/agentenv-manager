@@ -75,6 +75,14 @@ describe("conversation index store", () => {
     for (const [id, deviceId] of [["local-1","local"],["local-2","local"],["remote-1","ssh-device"]]) {
       index.upsert({...detail,id,origin:{sourceKey:id,deviceId,deviceName:deviceId,historyPath:candidate.source.locator,readOnly:deviceId !== "local"}},candidate);
     }
+    expect((await index.list({ localActivity: true, historySourceIds: ["local-1"] })).localActivity)
+      .toEqual([{ path: detail.workspacePath, updatedAt: detail.updatedAt }]);
+    expect((await index.list({ localActivity: true, historySourceIds: ["remote-1"] })).localActivity).toEqual([]);
+    const scoped = await index.list({ historyDeviceId: "ssh-device", workspacePaths: [detail.workspacePath!] });
+    expect(scoped.items.map((item) => item.id)).toEqual(["remote-1"]);
+    expect(scoped.total).toBe(1);
+    expect(scoped.agentCounts?.[detail.agentId]).toBe(1);
+    expect((await index.list({ historyDeviceId: "other" })).workspacePaths).toEqual([]);
     index.removeLocalFiles([candidate.source.locator]);
     expect((await index.list()).items.map((item) => item.id)).toEqual(["remote-1"]);
     expect((await index.search({query:"发布"})).map((item) => item.id)).toEqual(["remote-1"]);
