@@ -70,6 +70,7 @@ import { registerConversationIpc } from "./ipc/conversationIpc";
 import { registerProjectIpc } from "./ipc/projectIpc";
 import { registerRecoveryIpc } from "./ipc/recoveryIpc";
 import { registerSettingsIpc } from "./ipc/settingsIpc";
+import { createEnvironmentHistory } from "./environmentHistory";
 import { registerAgentIpc } from "./ipc/agentIpc";
 import { registerDialogIpc } from "./ipc/dialogIpc";
 import { registerSharedSkillAreaIpc } from "./ipc/sharedSkillAreaIpc";
@@ -295,7 +296,9 @@ export const registerIpcHandlers = ({
     sshTransport
   });
   registerWorktreeIpc({ diagnosticHandle, handleMutation }, worktreeService, diagnostics);
+  const history = createEnvironmentHistory(paths);
   registerAgentIpc({ diagnosticHandle, handleMutation }, {
+    history,
     activationService, beforeForcedRefresh: waitForAutomationBackgroundDelay,
     remoteActivationService, targetDiscoveryService, targetRegistry
   });
@@ -325,6 +328,7 @@ export const registerIpcHandlers = ({
     }
     const targets = await targetDiscoveryService.listTargets();
     const result = await scanSkillInventoryForRenderer(skillLibraryStore, inventoryPathsFor(targets), targets);
+    history.inventory(targets.filter(item => isTargetInstalled(item.health)).map(item => item.id), result);
     await diagnostics.record("skills:scan-inventory", "inventory-reviewed", {
       outcome: result.issues.length ? "partial" : "completed",
       context: { resourceCount: result.entries.length, errorCount: result.issues.length, issues: result.issues.slice(0, 100) }

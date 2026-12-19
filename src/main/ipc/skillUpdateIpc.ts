@@ -8,6 +8,11 @@ export const registerSkillUpdateIpc = (
   waitForBackgroundDelay: () => Promise<void>
 ) => {
   const { diagnosticHandle, handleMutation } = handles;
+  diagnosticHandle("skills:versions", (_event, id: unknown) => skillLibraryStore.listSkillVersions(parseId(id, "skill id")));
+  diagnosticHandle("skills:preview-version", (_event, id: unknown, backup: unknown) =>
+    skillLibraryStore.previewSkillVersion(parseId(id, "skill id"), parseId(backup, "backup id")));
+  diagnosticHandle("skills:compare-versions", (_event, id: unknown, before: unknown, after: unknown) =>
+    skillLibraryStore.compareSkillVersions(parseId(id, "skill id"), parseId(before, "backup id"), parseId(after, "backup id")));
   diagnosticHandle("skills:preview-update", async (_event, id: unknown) => {
     await waitForBackgroundDelay();
     return skillLibraryStore.previewUpdate(parseId(id, "skill id"));

@@ -343,6 +343,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
   const {
     onPreviewLibrarySkillUpdate,
     onCloseUpdatePreview,
+    onReviewVersion,
     onUpdateLibrarySkill,
     onUpdateAllLibrarySkills,
     onStopBulkLibrarySkillUpdates = () => undefined,
@@ -1781,7 +1782,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
   };
   return (
     <section className="skill-library-panel" aria-label={t("Skill library")}>
-      {summaryHistoryId ? <SkillSummaryHistoryDialog id={summaryHistoryId} onClose={() => setSummaryHistoryId(undefined)} /> : null}
+      {summaryHistoryId ? <SkillSummaryHistoryDialog id={summaryHistoryId} onReviewVersion={onReviewVersion} onClose={() => setSummaryHistoryId(undefined)} /> : null}
       {tagAnalysisSkills ? <SkillTagSuggestionsDialog skills={tagAnalysisSkills} vocabulary={availableTags} onSave={onSetTags} onClose={() => setTagAnalysisSkills(undefined)} /> : null}
       <div className="library-control-deck">
         <CatalogToolbar className="library-toolbar" aria-label={t("Skill actions")} hidden={libraryMode !== "skills"} search={
@@ -2138,7 +2139,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
                             <span>{t("Edit tags")}</span>
                           </ActionMenuItem>
                           <ActionMenuItem className="row-action-item" onClick={() => { setOpenAction(undefined); setSummaryHistoryId(skill.id); }}>
-                            <SearchCheck size={14} /><span>{t("Update summaries")}</span>
+                            <SearchCheck size={14} /><span>{t("Version history")}</span>
                           </ActionMenuItem>
                           <button
                             className="row-action-item"
@@ -2278,6 +2279,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
       {inspectedSkill ? (
         <SkillFileBrowserDialog
           skill={inspectedSkill}
+          onHistory={() => { setBrowsingSkill(undefined); setSummaryHistoryId(inspectedSkill.id); }}
           update={updatesById.get(inspectedSkill.id)}
           profileNames={skillUsage[inspectedSkill.id] ?? []}
           inventoryNotice={inventoryNotice}

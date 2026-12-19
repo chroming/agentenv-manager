@@ -202,7 +202,7 @@ export const SkillUpdateDialog = ({
   return (
     <>
       <ModalFrame
-      ariaLabel={t(adding ? "Add {{name}}" : "Update preview for {{id}}", { id: plan.id, name: plan.name })}
+      ariaLabel={t(plan.restoredFrom ? "Restore {{name}}" : adding ? "Add {{name}}" : "Update preview for {{id}}", { id: plan.id, name: plan.name })}
       className="skill-update-dialog ui-dialog-shell"
       dialogRef={dialogRef}
       dismissDisabled={busy}
@@ -211,9 +211,10 @@ export const SkillUpdateDialog = ({
     >
         <header className="profile-dialog-header ui-dialog-header">
           <div className="ui-dialog-header__copy">
-            <div className="section-title ui-dialog-title">{t(adding ? "Add {{name}}" : "Update {{name}}", { name: plan.name })}</div>
+            <div className="section-title ui-dialog-title">{t(plan.restoredFrom ? "Restore {{name}}" : adding ? "Add {{name}}" : "Update {{name}}", { name: plan.name })}</div>
             <p className="muted ui-dialog-description">
-              {t(adding ? plan.changes.length === 1 ? "1 file" : "{{count}} files" : "{{count}} file changes", { count: plan.changes.length })}
+              {plan.restoredFrom && new Date(plan.restoredFrom).toLocaleString() + " · "}
+              {t(plan.changes.length === 1 ? "1 file" : adding ? "{{count}} files" : "{{count}} file changes", { count: plan.changes.length })}
               {plan.latestRevision
                 ? ` · ${(plan.currentRevision ?? "current").slice(0, 7)} → ${plan.latestRevision.slice(0, 7)}`
                 : ""}
@@ -259,11 +260,11 @@ export const SkillUpdateDialog = ({
           </IconButton>
         </header>
         <div className="skill-update-dialog__body ui-dialog-body">
-          <SkillSummaryReview title={adding ? t("Skill summary") : undefined} plans={[plan]} disabled={busy || running || finished} onViewFile={(_plan, path, summary) => {
+          {!plan.restoredFrom && <SkillSummaryReview title={adding ? t("Skill summary") : undefined} plans={[plan]} disabled={busy || running || finished} onViewFile={(_plan, path, summary) => {
             setSummaryEvidence(summary.files.map((file) => ({ ...file, before: "", after: "", action: "write" })));
             setSummaryFile(path); setDiffWorkspaceOpen(true);
-          }} />
-          {(planImpact.copiedInstallCount > 0 || planImpact.status) && progress?.status !== "updated" ? (
+          }} />}
+          {!plan.restoredFrom && (planImpact.copiedInstallCount > 0 || planImpact.status) && progress?.status !== "updated" ? (
             <div className="skill-update-copy-option">
               <span className="skill-update-copy-option__copy">
                 <strong>{t("Also update Agent copies")}</strong>
@@ -311,7 +312,7 @@ export const SkillUpdateDialog = ({
           </Button>
           {progress?.status !== "updated" ? (
             <Button
-              aria-label={adding ? t("Add {{name}}", { name: plan.name }) : t(
+              aria-label={plan.restoredFrom ? t("Restore {{name}}", { name: plan.name }) : adding ? t("Add {{name}}", { name: plan.name }) : t(
                 running
                   ? "Updating {{id}}"
                   : progress?.status === "failed"
@@ -333,7 +334,7 @@ export const SkillUpdateDialog = ({
               {t(
                 progress?.status === "failed"
                     ? "Retry"
-                    : adding ? "Add" : "Update Skill"
+                    : plan.restoredFrom ? "Restore" : adding ? "Add" : "Update Skill"
               )}
             </Button>
           ) : null}
@@ -348,7 +349,7 @@ export const SkillUpdateDialog = ({
           : undefined}
         open={diffWorkspaceOpen}
         returnFocusRef={expandPreviewRef}
-        title={t(adding ? "Add {{name}}" : "Update {{name}}", { name: plan.name })}
+        title={t(plan.restoredFrom ? "Restore {{name}}" : adding ? "Add {{name}}" : "Update {{name}}", { name: plan.name })}
         onClose={() => { setDiffWorkspaceOpen(false); setSummaryEvidence(undefined); setSummaryFile(undefined); }}
       />
     </>

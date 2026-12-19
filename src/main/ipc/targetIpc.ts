@@ -3,9 +3,10 @@ import { readTextIfExists } from "../fileUtils";
 import type { TargetDiscoveryService } from "../targetDiscovery";
 import { isTargetInstalled } from "../../shared/targetHealth";
 import type { TargetRegistry } from "../targets/registry";
-import type { IpcRegistrationHandles } from "./registration";
+import { parseId, type IpcRegistrationHandles } from "./registration";
 
 interface TargetIpcServices {
+  history?: ReturnType<typeof import("../environmentHistory").createEnvironmentHistory>;
   activationService: ActivationService;
   beforeForcedRefresh?: () => Promise<void>;
   targetDiscoveryService: TargetDiscoveryService;
@@ -15,6 +16,7 @@ interface TargetIpcServices {
 export const registerTargetIpc = (
   { diagnosticHandle }: Pick<IpcRegistrationHandles, "diagnosticHandle">,
   {
+    history,
     activationService,
     beforeForcedRefresh,
     targetDiscoveryService,
@@ -28,6 +30,7 @@ export const registerTargetIpc = (
   diagnosticHandle("targets:probe-supported", (_event, forceRefresh: unknown) =>
     targetDiscoveryService.probeSupportedTargets({ forceRefresh: forceRefresh === true })
   );
+  diagnosticHandle("targets:history", (_event, id: unknown) => history?.list(parseId(id, "target id")) ?? []);
   diagnosticHandle("targets:list-supported", () => targetRegistry.list());
   diagnosticHandle("targets:list-states", () => activationService.listTargetStates());
   diagnosticHandle("targets:list-native-mcps", async () => {
@@ -38,6 +41,7 @@ export const registerTargetIpc = (
         .map(async (target) => {
           try {
             const captured = await targetRegistry.get(target.id).captureProfile(target.paths);
+            history?.mcp(target.id, captured.mcpConnections ?? []);
             return { connections: captured.mcpConnections ?? [], issues: [] };
           } catch (error) {
             return {
@@ -69,12 +73,14 @@ export const registerTargetIpc = (
         .filter((target) => isTargetInstalled(target.health))
         .map(async (target) => {
           try {
+            const content = await readTextIfExists(target.paths.instructionsPath);
+            history?.instructions(target.id, target.paths.instructionsPath, content);
             return {
               snapshot: {
                 targetId: target.id,
                 targetName: target.name,
                 path: target.paths.instructionsPath,
-                content: await readTextIfExists(target.paths.instructionsPath)
+                content
               },
               issue: undefined
             };

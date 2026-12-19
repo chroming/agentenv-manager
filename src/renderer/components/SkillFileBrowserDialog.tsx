@@ -33,6 +33,7 @@ interface SkillFileBrowserDialogProps {
   initialFocusRef: RefObject<HTMLButtonElement | null>;
   onListFiles(id: string): Promise<SkillFileNode[]>;
   onReadFile(id: string, path: string): Promise<SkillFileContent>;
+  onHistory?(): void;
   onClose(): void;
 }
 
@@ -67,6 +68,7 @@ export const SkillFileBrowserDialog = ({
   initialFocusRef,
   onListFiles,
   onReadFile,
+  onHistory,
   onClose
 }: SkillFileBrowserDialogProps) => {
   const { t, localeTag } = useI18n();
@@ -106,7 +108,8 @@ export const SkillFileBrowserDialog = ({
     { label: t("Source"), value: skill.source ?? skill.upstream?.locator ?? t("Local") },
     ...(skill.version ? [{ label: t("Version"), value: skill.version }] : []),
     ...(skill.remoteRef || skill.upstream?.ref ? [{ label: t("Ref"), value: skill.remoteRef ?? skill.upstream?.ref }] : []),
-    { label: t("Library revision"), value: skill.remoteRevision ?? skill.upstream?.revision ?? t("Unavailable") },
+    { label: t("Library revision"), value: skill.remoteRevision ?? skill.upstream?.revision ?? t("Unavailable"),
+      action: onHistory && <TextAction onClick={onHistory}>{t("Version history")}</TextAction> },
     ...(update?.latestRevision ? [{ label: t("Upstream revision"), value: update.latestRevision }] : []),
     { label: t("Hash"), value: skill.contentHash },
     { label: t("Library updated"), value: formatDate(skill.updatedAt) },

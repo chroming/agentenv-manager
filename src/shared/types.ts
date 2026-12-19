@@ -284,6 +284,10 @@ export interface AgentEnvApi {
   prepareSkillSummary(previewId: string): Promise<{ fileCount: number; omittedPaths: string[] }>;
   saveSkillSummaryConfig(input: import("./skillSummaries").SkillSummaryConfigInput): Promise<void>;
   testAIService(): Promise<void>;
+  environmentHistory(id: string): Promise<EnvironmentEvent[]>;
+  listSkillVersions(id: string): Promise<SkillVersion[]>;
+  previewSkillVersion(id: string, backup: string): Promise<SkillUpdatePlan>;
+  compareSkillVersions(id: string, before: string, after: string): Promise<PlannedFileChange[]>;
   listSkillSummaries(id: string): Promise<import("./skillSummaries").SkillSummary[]>;
   generateSkillSummary(input: import("./skillSummaries").SkillSummaryGenerateInput): Promise<import("./skillSummaries").SkillSummary>;
   cancelSkillSummary(requestId: string): Promise<void>;
@@ -313,7 +317,8 @@ export interface AgentEnvApi {
   readProfile(id: string): Promise<ProfileDetail>;
   saveProfile(input: SaveProfileInput): Promise<ProfileDetail>;
   listProfileRecovery(profileId: string): Promise<ProfileRecoverySummary[]>;
-  restoreProfileRecovery(profileId: string, recoveryId: string): Promise<ProfileDetail>;
+  previewProfileRecovery(profileId: string, recoveryId: string): Promise<{ token: string; changes: PlannedFileChange[] }>;
+  restoreProfileRecovery(profileId: string, recoveryId: string, token: string): Promise<ProfileDetail>;
   restoreAppliedProfile(
     profileId: string,
     targetId: string,
@@ -1100,7 +1105,23 @@ export interface ManageTargetSkillInput {
   libraryId: string;
 }
 
+export interface EnvironmentEvent {
+  at: string;
+  kind: "Skills" | "Instructions" | "MCP" | "Profile";
+  action: "Added" | "Removed" | "Changed" | "Enabled" | "Disabled" | "Profile applied" | "Stopped managing";
+  name: string;
+}
+
+export interface SkillVersion {
+  backupId: string;
+  createdAt: string;
+  revision?: string;
+  contentHash?: string;
+  source?: string;
+}
+
 export interface SkillUpdatePlan {
+  restoredFrom?: string;
   id: string;
   beforeContentHash?: string;
   afterContentHash?: string;

@@ -145,6 +145,9 @@ export interface SkillLibraryStore {
   setAvailability(input: SkillAvailabilityInput): Promise<SkillLibraryEntry>;
   setIcon(input: SkillIconInput): Promise<SkillLibraryEntry>;
   setTags(input: SkillTagsInput): Promise<SkillLibraryEntry>;
+  listSkillVersions(id: string): Promise<import("../shared/types").SkillVersion[]>;
+  previewSkillVersion(id: string, backup: string): Promise<SkillUpdatePlan>;
+  compareSkillVersions(id: string, before: string, after: string): Promise<import("../shared/types").PlannedFileChange[]>;
   previewUpdate(id: string): Promise<SkillUpdatePlan>;
   previewUpdates(ids: string[]): Promise<SkillUpdatePreviewBatchResult>;
   readUpdateImpact(previewId: string): Promise<import("../shared/types").SkillUpdateImpact>;

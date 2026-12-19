@@ -2532,10 +2532,35 @@ export const createSkillLibraryStore = (
         )
     ));
   };
+  // Read only the Library payload. Agent copies and deployment records are not part of a version restore.
+  const retainedVersion = async (id: string, backupId: string, verify = true) => {
+    const { manifest } = await readCleanupBackup(backupId, false);
+    const path = manifest.libraryBackupPath;
+    if (!path || manifest.libraryId !== id || manifest.operation !== "update" || manifest.status !== "complete" ||
+        !(await lstat(path)).isDirectory() || (verify && await hashPathEntry(path) !== manifest.libraryBackupHash)) {
+      throw new Error("Skill version unavailable or failed its integrity check");
+    }
+    return { path, manifest };
+  };
+
+  const listSkillVersions = async (id: string) => {
+    const backups = (await listCleanupBackupMetadata()).filter(row => row.libraryId === id && row.operation === "update" && !row.recoveryRequired);
+    const versions = await Promise.all(backups.map(async row => {
+      try {
+        const { path } = await retainedVersion(id, row.id, false);
+        if (!(await lstat(join(path, ".agentenv-skill.json"))).isFile()) return;
+        const meta = await readLibraryMetadata(path);
+        return { backupId: row.id, createdAt: row.createdAt, revision: meta.remoteRevision, contentHash: meta.contentHash, source: meta.source };
+      } catch { return; } // Retention may expire an entry while the dialog is opening.
+    }));
+    return versions.filter(row => row !== undefined);
+  };
+
   const previewUpdateWithImpactImpl = async (
     id: string,
     refreshSource?: boolean,
-    impactIndex?: Promise<SkillUpdateImpactIndex>
+    impactIndex?: Promise<SkillUpdateImpactIndex>,
+    backupId?: string
   ): Promise<SkillUpdatePlan> => {
     await discardExpiredPendingUpdates();
     const safeId = SafeIdSchema.parse(id);
@@ -2556,11 +2581,11 @@ export const createSkillLibraryStore = (
       skill
     });
     if (
-      recentCheck?.sourceStatus === "removed"
+      !backupId && recentCheck?.sourceStatus === "removed"
     ) {
       return removedSourcePlan();
     }
-    if (skill.updatePolicy !== "tracked") {
+    if (!backupId && skill.updatePolicy !== "tracked") {
       return {
         id: skill.id,
         name: skill.name,
@@ -2573,7 +2598,7 @@ export const createSkillLibraryStore = (
         impact: await readImpact()
       };
     }
-    if (!metadata.source) {
+    if (!backupId && !metadata.source) {
       return {
         id: skill.id,
         name: skill.name,
@@ -2621,6 +2646,7 @@ export const createSkillLibraryStore = (
         () => computeContentHash(candidateDir)
       );
       if (changes.length === 0) {
+        if (backupId) throw new Error("This version matches the current Library content.");
         // The source may use a different revision encoding (for example Git tree
         // versus GitHub Contents API) while the actual Skill files are identical.
         // Advance the tracking checkpoint so subsequent source checks do not keep
@@ -2662,7 +2688,7 @@ export const createSkillLibraryStore = (
         expectedLibraryContentHash,
         expectedMetadataHash: metadataHash(currentMetadata),
         createdAt: Date.now(),
-        nextMetadata, impactRead
+        restoring: Boolean(backupId), nextMetadata, impactRead
       });
       return {
         id: skill.id,
@@ -2681,6 +2707,30 @@ export const createSkillLibraryStore = (
       };
     };
 
+    if (backupId) {
+      const { path, manifest } = await retainedVersion(safeId, backupId);
+      const dir = await mkdtemp(join(tmpdir(), "agentenv-skill-version-"));
+      try {
+        await cp(path, dir, { recursive: true, filter: async entry => {
+          const stats = await lstat(entry);
+          if (!stats.isDirectory() && !stats.isFile()) throw new Error("Cannot restore a linked Skill payload");
+          return true;
+        } });
+        if (await hashPathEntry(dir) !== manifest.libraryBackupHash) throw new Error("Skill version changed during preview");
+        const old = await readLibraryMetadata(dir);
+        const sameSource = old.source === metadata.source && old.remoteRef === metadata.remoteRef &&
+          old.remotePath === metadata.remotePath && old.sourceType === metadata.sourceType;
+        const revision = sameSource ? old.remoteRevision : undefined;
+        const plan = await finalizeCandidate(dir, {
+          ...metadata, remoteRevision: revision,
+          upstream: metadata.upstream && { ...metadata.upstream, revision }
+        }, revision ?? old.contentHash);
+        return { ...plan, restoredFrom: manifest.createdAt };
+      } finally {
+        if (!pendingUpdates.ownsCandidateDirectory(dir)) await rm(dir, { recursive: true, force: true });
+      }
+    }
+    if (!metadata.source) throw new Error("Skill source unavailable");
     if (metadata.sourceType === "github") {
       const source = parseGitHubSkillUrl(metadata.source, {
         ref: metadata.remoteRef,
@@ -2998,7 +3048,7 @@ export const createSkillLibraryStore = (
       currentContentHash,
       nextContentHash: pending.candidateContentHash,
       targetStatesDir: paths.targetStatesDir,
-      syncCopiedInstalls
+      syncCopiedInstalls: !pending.restoring && syncCopiedInstalls
     });
     const backup = await createLibraryUpdateBackup(
       safeId,
@@ -3103,6 +3153,12 @@ export const createSkillLibraryStore = (
     setAvailability,
     setIcon,
     setTags,
+    listSkillVersions,
+    previewSkillVersion: (id, backupId) => previewUpdateWithImpactImpl(id, false, undefined, backupId),
+    compareSkillVersions: async (id, before, after) => {
+      const [left, right] = await Promise.all([retainedVersion(id, before), retainedVersion(id, after)]);
+      return (await createSkillChangeSet(left.path, right.path)).changes;
+    },
     previewUpdate,
     previewUpdates,
     readUpdateChange,

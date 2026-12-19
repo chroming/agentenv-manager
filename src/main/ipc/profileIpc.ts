@@ -54,10 +54,13 @@ export const registerProfileIpc = (
   diagnosticHandle("profiles:recovery:list", (_event, id: unknown) =>
     profileStore.listProfileRecovery(parseId(id, "profile id"))
   );
-  handleMutation("profiles:recovery:restore", (_event, id: unknown, recoveryId: unknown) =>
+  diagnosticHandle("profiles:recovery:preview", (_event, id: unknown, recoveryId: unknown) =>
+    profileStore.previewProfileRecovery(parseId(id, "profile id"), parseId(recoveryId, "profile recovery id"))
+  );
+  handleMutation("profiles:recovery:restore", (_event, id: unknown, recoveryId: unknown, token: unknown) =>
     profileStore.restoreProfileRecovery(
       parseId(id, "profile id"),
-      parseId(recoveryId, "profile recovery id")
+      parseId(recoveryId, "profile recovery id"), parseId(token, "preview token")
     )
   );
   handleMutation(

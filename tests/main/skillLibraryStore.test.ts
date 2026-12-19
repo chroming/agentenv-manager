@@ -2990,6 +2990,20 @@ description: >
     await expect(readFile(join(updated.path, "SKILL.md"), "utf8")).resolves.not.toContain(
       "# unreviewed v3"
     );
+    const [previous] = await store.listSkillVersions("reviewer");
+    await expect(store.previewSkillVersion("reviewer", "not-a-backup")).rejects.toThrow();
+    const restore = await store.previewSkillVersion("reviewer", previous.backupId);
+    expect(restore.restoredFrom).toBe(previous.createdAt);
+    expect(restore.changes[0].diff).toContain("+# v1");
+    expect(await readFile(join(updated.path, "SKILL.md"), "utf8")).toContain("# reviewed v2");
+    await store.updateSkill({ id: "reviewer", previewId: restore.previewId! });
+    expect(await readFile(join(updated.path, "SKILL.md"), "utf8")).toContain("# v1");
+    const versions = await store.listSkillVersions("reviewer");
+    expect(versions).toHaveLength(2);
+    const changes = await store.compareSkillVersions("reviewer", previous.backupId, versions[0].backupId);
+    expect(changes[0].diff).toContain("+# reviewed v2");
+    await expect(store.previewSkillVersion("reviewer", previous.backupId)).rejects.toThrow("matches");
+    expect((await store.previewUpdate("reviewer")).changes[0].diff).toContain("+# unreviewed v3");
   });
 
   it("detects and applies binary Skill asset changes without decoding them as text", async () => {

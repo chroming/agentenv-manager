@@ -3885,6 +3885,7 @@ const AppContent = ({
                     setSelectedSkillUpdatePlan(undefined);
                     skillUpdateQueue.resetRun();
                   },
+                  onReviewVersion: plan => { skillUpdateQueue.resetRun(); setSelectedSkillUpdatePlan(plan); },
                   onUpdateLibrarySkill: updateLibrarySkill,
                   onUpdateAllLibrarySkills: updateAllLibrarySkills,
                   onStopBulkLibrarySkillUpdates: skillUpdateQueue.requestStop,

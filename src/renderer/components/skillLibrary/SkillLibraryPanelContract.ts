@@ -226,6 +226,7 @@ export interface SkillLibraryPanelActions {
   updates: {
     onPreviewLibrarySkillUpdate(id: string): Promise<void>;
     onCloseUpdatePreview(): void;
+    onReviewVersion?(plan: SkillUpdatePlan): void;
     onUpdateLibrarySkill(
       plan: SkillUpdatePlan,
       syncCopiedInstalls?: boolean

@@ -1,3 +1,5 @@
+import { createUnifiedDiff } from "./diff";
+import { createHash as recoveryHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -41,7 +43,8 @@ export interface ProfileStore {
   readProfile(id: string): Promise<ProfileDetail>;
   saveProfile(input: SaveProfileInput): Promise<ProfileDetail>;
   listProfileRecovery(profileId: string): Promise<ProfileRecoverySummary[]>;
-  restoreProfileRecovery(profileId: string, recoveryId: string): Promise<ProfileDetail>;
+  previewProfileRecovery(profileId: string, recoveryId: string): Promise<{ token: string; changes: import("../shared/types").PlannedFileChange[] }>;
+  restoreProfileRecovery(profileId: string, recoveryId: string, token?: string): Promise<ProfileDetail>;
   updateProfileSkills(input: UpdateProfileSkillsInput): Promise<UpdateProfileSkillsResult>;
   forkProfileSkills(input: ForkProfileSkillsInput): Promise<UpdateProfileSkillsResult>;
   updateProfileMetadata(input: UpdateProfileMetadataInput): Promise<ProfileDetail>;
@@ -499,10 +502,10 @@ export const createProfileStore = (
       .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
   };
 
-  const restoreProfileRecovery = async (
+  const readRecovery = async (
     unsafeProfileId: string,
     unsafeRecoveryId: string
-  ): Promise<ProfileDetail> => {
+  ) => {
     const profileId = parseProfileId(unsafeProfileId);
     const recoveryId = parseProfileId(unsafeRecoveryId);
     const entryPath = recoveryEntryPath(profileId, recoveryId);
@@ -541,10 +544,29 @@ export const createProfileStore = (
     if (snapshotContentHash !== metadata.contentHash) {
       throw new Error("Profile recovery snapshot failed its integrity check");
     }
+    const token = recoveryHash("sha256").update(JSON.stringify([
+      current.manifest, current.instructions, current.resources, snapshotStorageHash
+    ])).digest("hex");
+    return { snapshot, current, token };
+  };
+
+  const previewProfileRecovery = async (id: string, recoveryId: string) => {
+    const { current, snapshot, token } = await readRecovery(id, recoveryId);
+    const json = (value: unknown) => JSON.stringify(value, null, 2);
+    const changes = [
+      [PROFILE_MANIFEST_FILE, json(current.manifest), json(snapshot.manifest)],
+      [PROFILE_INSTRUCTIONS_FILE, current.instructions, snapshot.instructions],
+      [PROFILE_RESOURCES_FILE, json(current.resources), json(snapshot.resources)]
+    ].filter(([, before, after]) => before !== after)
+      .map(([path, before, after]) => ({ path, before, after, diff: createUnifiedDiff(path, before, after) }));
+    return { token, changes };
+  };
+
+  const restoreProfileRecovery = async (id: string, recoveryId: string, expected?: string) => {
+    const { current, snapshot, token } = await readRecovery(id, recoveryId);
+    if (expected !== undefined && expected !== token) throw new Error("Profile changed. Preview the version again.");
     return saveProfile({
-      manifest,
-      instructions,
-      resources,
+      ...snapshot,
       expectedContentHash: current.contentHash
     });
   };
@@ -714,6 +736,7 @@ export const createProfileStore = (
     readProfile,
     saveProfile,
     listProfileRecovery,
+    previewProfileRecovery,
     restoreProfileRecovery,
     updateProfileSkills,
     forkProfileSkills,

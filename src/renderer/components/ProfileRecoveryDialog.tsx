@@ -1,4 +1,5 @@
-import { AlertTriangle, History, RotateCcw } from "lucide-react";
+import { DiffWorkspaceDialog } from "./DiffWorkspaceDialog";
+import { AlertTriangle, History, RotateCcw, Eye } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type {
   AppliedProfileSnapshotSummary,
@@ -14,6 +15,7 @@ import {
   DialogHeader,
   ModalFrame,
   Notice,
+  TextAction,
   ResourceRow
 } from "./ui";
 
@@ -48,7 +50,11 @@ export const ProfileRecoveryDialog = ({
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState("");
 
+  const [review, setReview] = useState<Awaited<ReturnType<typeof window.agentEnv.previewProfileRecovery>> & { item: ProfileRecoverySummary }>();
+  const [file, setFile] = useState<string>();
   const load = async () => {
+    setReview(undefined);
+    setFile(undefined);
     setLoading(true);
     setItems([]);
     setError("");
@@ -77,7 +83,11 @@ export const ProfileRecoveryDialog = ({
     setBusyId(item.id);
     setError("");
     try {
-      const restored = await window.agentEnv.restoreProfileRecovery(profileId, item.id);
+      if (!review) {
+        setReview({ ...await window.agentEnv.previewProfileRecovery(profileId, item.id), item });
+        return;
+      }
+      const restored = await window.agentEnv.restoreProfileRecovery(profileId, item.id, review.token);
       await onRestored(restored);
       onClose();
     } catch (unknownError) {
@@ -105,8 +115,14 @@ export const ProfileRecoveryDialog = ({
   const dialogTitle = mode === "applied"
     ? t("Restore last applied Profile")
     : t("Profile Recovery");
+  const sessions: ProfileRecoverySummary[][] = [];
+  for (const item of items) {
+    const session = sessions.at(-1);
+    if (session && Date.parse(session[0].createdAt) - Date.parse(item.createdAt) < 300_000) session.push(item);
+    else sessions.push([item]);
+  }
   return (
-    <ModalFrame
+    <><ModalFrame suspended={Boolean(file)}
       ariaLabel={dialogTitle}
       className="project-recovery-dialog ui-dialog-shell"
       dialogRef={dialogRef}
@@ -144,7 +160,15 @@ export const ProfileRecoveryDialog = ({
             title={appliedSnapshot.profileName}
           />
         ) : null}
-        {mode === "history" && items.map((item) => (
+        {review && <>
+          <strong>{formatDate(review.item.createdAt)}</strong>
+          <p>{t("Only Profile settings and references are restored. Library content stays unchanged.")}</p>
+          {!review.changes.length && <p>{t("No changes to apply")}</p>}
+          {review.changes.map(change => <ResourceRow icon={<History size={15} />} key={change.path} title={change.path}
+            actions={<TextAction onClick={() => setFile(change.path)}>{t("View changes")}</TextAction>} />)}
+        </>}
+        {mode === "history" && !review && sessions.map(session => {
+          const row = (item: ProfileRecoverySummary) => (
           <ResourceRow
             className="project-recovery-entry"
             density="default"
@@ -160,19 +184,26 @@ export const ProfileRecoveryDialog = ({
             actions={(
               <Button
                 size="compact"
-                icon={<RotateCcw size={14} />}
+                icon={<Eye size={14} />}
                 busy={busyId === item.id}
                 disabled={Boolean(busyId)}
                 onClick={() => void restore(item)}
               >
-                {t("Restore")}
+                {t("Preview")}
               </Button>
             )}
           />
-        ))}
+          );
+          return <div key={session[0].id}>{row(session[0])}
+            {session.length > 1 && <details><summary>{t("Earlier saves")} ({session.length - 1})</summary>
+              {session.slice(1).map(row)}</details>}
+          </div>;
+        })}
       </DialogBody>
       <DialogFooter>
-        <Button ref={closeRef} disabled={Boolean(busyId)} onClick={onClose}>{t("Close")}</Button>
+        <Button ref={closeRef} disabled={Boolean(busyId)} onClick={review ? () => { setReview(undefined); setError(""); } : onClose}>{t(review ? "Back" : "Close")}</Button>
+        {review && <Button variant="primary" busy={!!busyId} disabled={!!busyId || !review.changes.length}
+          onClick={() => void restore(review.item)}>{t("Restore Profile")}</Button>}
         {mode === "applied" ? (
           <Button
             variant="primary"
@@ -186,5 +217,6 @@ export const ProfileRecoveryDialog = ({
         ) : null}
       </DialogFooter>
     </ModalFrame>
+    {file && review && <DiffWorkspaceDialog open title={dialogTitle} changes={review.changes} initialPath={file} onClose={() => setFile(undefined)} />}</>
   );
 };

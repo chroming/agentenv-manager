@@ -1511,6 +1511,7 @@ export const createActivationService = ({
 
       await appendHistory(paths, {
         type: "apply",
+        profileName: profile.manifest.name,
         profileId,
         targetId: preview.targetId,
         previewId,

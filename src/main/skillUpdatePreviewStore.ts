@@ -3,6 +3,7 @@ import type { SkillUpdateInfo, SkillUpdateImpact } from "../shared/types";
 import type { SkillMetadataFile } from "./skillLibraryMetadata";
 
 export interface PendingSkillUpdate {
+  restoring?: boolean;
   previewId: string;
   id: string;
   candidateDir: string;

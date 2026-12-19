@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { NativeInstructionSnapshot, NativeInstructionsInspectionIssue, NativeMcpConnection, NativeMcpInspectionIssue, SkillInventoryEntry, TargetInfo, TargetManagementState } from "../../shared/types";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useI18n } from "../i18n";
@@ -6,7 +6,7 @@ import { profileDeploymentStatusLabels, summarizeProfileApplications } from "../
 import { activationPreviewHasWork } from "../activationPreview";
 import { copyStatus, deploymentName, runtimeEvidence } from "../deploymentEvidence";
 import { ArrowRight } from "lucide-react";
-import { Button, ControlGroup, DetailList, DialogBody, DialogFooter, DialogHeader, IconButton, ModalFrame, TextAction } from "./ui";
+import { TabBar, Button, ControlGroup, DetailList, DialogBody, DialogFooter, DialogHeader, IconButton, ModalFrame, TextAction } from "./ui";
 import { DiagnosticMessage } from "./ui/DiagnosticCopyButton";
 
 export type DeploymentView = { kind: "agent"; target: TargetInfo } | { kind: "profile"; id: string; name: string };
@@ -63,6 +63,19 @@ export function DeploymentDialog({ view, targets, states, inventory, scanReady, 
   useModalDialog({ open: true, dialogRef, initialFocusRef: closeRef, onDismiss: onClose });
   const agent = view.kind === "agent" ? view.target : undefined;
   const title = t(agent ? "Inspect environment" : "Profile deployments");
+  const [tab, setTab] = useState<"current" | "history">("current");
+  const [events, setEvents] = useState<Awaited<ReturnType<typeof window.agentEnv.environmentHistory>>>();
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    if (!agent || tab !== "history") return;
+    let active = true;
+    setFailure("");
+    setEvents(undefined);
+    void window.agentEnv.environmentHistory(agent.id).then(rows => {
+      if (active) setEvents(rows);
+    }).catch(error => { if (active) setFailure(String(error)); });
+    return () => { active = false; };
+  }, [agent?.id, tab, inventory, mcp, snapshots, states]);
   const state = states.find((row) => row.targetId === agent?.id);
   const deployments = view.kind === "profile" ? summarizeProfileApplications(view.id, states, targets) : undefined;
   const connections = mcp?.filter((row) => row.targetId === agent?.id);
@@ -80,7 +93,15 @@ export function DeploymentDialog({ view, targets, states, inventory, scanReady, 
   return <ModalFrame className="ui-dialog-shell" size="wide" ariaLabel={title} dialogRef={dialogRef} onDismiss={onClose}>
     <DialogHeader title={title} description={view.kind === "agent" ? deploymentName(view.target) : view.name} />
     <DialogBody>
-      {agent && <DetailList items={[
+      {agent && !agent.location && <TabBar<"current" | "history"> label={title} value={tab} onChange={setTab}
+        options={[{ value: "current", label: t("Current setup") }, { value: "history", label: t("History") }]} />}
+      {agent && tab === "history" && (failure ? <DiagnosticMessage message={failure} /> : !events
+        ? <p role="status">{t("Loading...")}</p> : !events.length ? <p>{t("No changes recorded yet.")}</p>
+        : <DetailList items={events.map(event => ({
+          label: formatDate(event.at),
+          value: [event.kind === "Profile" ? "AgentEnv" : t("Detected") + " · " + t(event.kind), t(event.action), event.name].filter(Boolean).join(" · ")
+        }))} />)}
+      {agent && tab === "current" && <DetailList items={[
         { label: t("Profile"), value: state?.activeProfileName ?? t("Not applied"),
           action: state?.activeProfileId && <TextAction onClick={() => onSelect(agent.id)}>{t("Open Profile")}</TextAction> },
         ...(state?.lastAppliedAt ? [{ label: t("Last applied"), value: formatDate(state.lastAppliedAt) }] : []),

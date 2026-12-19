@@ -243,7 +243,11 @@ describe("profile store v2", () => {
       mcpCount: 1
     });
 
-    const restored = await store.restoreProfileRecovery(original.id, recovery!.id);
+    const preview = await store.previewProfileRecovery(original.id, recovery!.id);
+    expect(preview.changes.some(change => change.diff.includes("-# Changed"))).toBe(true);
+    await expect(store.restoreProfileRecovery(original.id, recovery!.id, "stale")).rejects.toThrow("changed");
+    const restored = await store.restoreProfileRecovery(original.id, recovery!.id, preview.token);
+    await expect(store.restoreProfileRecovery(original.id, recovery!.id, preview.token)).rejects.toThrow("changed");
     expect(restored.instructions).toBe(original.instructions);
     expect(restored.contentHash).toBe(original.contentHash);
     expect(changed.contentHash).not.toBe(restored.contentHash);

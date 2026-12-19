@@ -27,6 +27,10 @@ const api: AgentEnvApi = {
   cancelSkillTagSuggestions: (id) => ipcRenderer.invoke("skill-tags:cancel", id),
   prepareSkillSummary: (id) => ipcRenderer.invoke("skill-summaries:prepare", id),
   saveSkillSummaryConfig: (input) => ipcRenderer.invoke("skill-summaries:configure", input),
+  environmentHistory: id => ipcRenderer.invoke("targets:history", id),
+  listSkillVersions: id => ipcRenderer.invoke("skills:versions", id),
+  previewSkillVersion: (id, backup) => ipcRenderer.invoke("skills:preview-version", id, backup),
+  compareSkillVersions: (id, before, after) => ipcRenderer.invoke("skills:compare-versions", id, before, after),
   listSkillSummaries: (id) => ipcRenderer.invoke("skill-summaries:history", id),
   generateSkillSummary: (input) => ipcRenderer.invoke("skill-summaries:generate", input),
   cancelSkillSummary: (requestId) => ipcRenderer.invoke("skill-summaries:cancel", requestId),
@@ -276,8 +280,9 @@ const api: AgentEnvApi = {
   readProfile: (id) => ipcRenderer.invoke("profiles:read", id),
   saveProfile: (input) => ipcRenderer.invoke("profiles:save", input),
   listProfileRecovery: (profileId) => ipcRenderer.invoke("profiles:recovery:list", profileId),
-  restoreProfileRecovery: (profileId, recoveryId) =>
-    ipcRenderer.invoke("profiles:recovery:restore", profileId, recoveryId),
+  previewProfileRecovery: (id, recoveryId) => ipcRenderer.invoke("profiles:recovery:preview", id, recoveryId),
+  restoreProfileRecovery: (profileId, recoveryId, token) =>
+    ipcRenderer.invoke("profiles:recovery:restore", profileId, recoveryId, token),
   restoreAppliedProfile: (profileId, targetId, expectedContentHash) =>
     ipcRenderer.invoke(
       "profiles:restore-applied",

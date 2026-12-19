@@ -9,6 +9,7 @@ import { registerTargetIpc } from "./targetIpc";
 export const registerAgentIpc = (
   handles: Pick<IpcRegistrationHandles, "diagnosticHandle" | "handleMutation">,
   services: {
+    history?: ReturnType<typeof import("../environmentHistory").createEnvironmentHistory>;
     activationService: ActivationService;
     beforeForcedRefresh?: () => Promise<void>;
     remoteActivationService: RemoteActivationService;
