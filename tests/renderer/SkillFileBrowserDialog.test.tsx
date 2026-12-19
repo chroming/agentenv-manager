@@ -3,10 +3,32 @@ import { createRef } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SkillFileBrowserDialog } from "../../src/renderer/components/SkillFileBrowserDialog";
+import { SkillDeploymentDetails } from "../../src/renderer/components/SkillDeploymentDetails";
 
 afterEach(cleanup);
 
 describe("SkillFileBrowserDialog", () => {
+  it("keeps unverified SSH receipts distinct from detected local copies", () => {
+    const open = vi.fn();
+    render(<SkillDeploymentDetails skill={{ id: "docs", name: "Docs", description: "", path: "/library/docs",
+      sourceType: "local", updatePolicy: "untracked", contentHash: "current", updatedAt: "2026-09-12T00:00:00Z" }}
+      projects={[]} names={{ codex: "Codex", "ssh:a:codex": "Codex on server" }} onAgent={open} onProject={vi.fn()}
+      inventory={[{ id: "docs", name: "Docs", skillKey: "docs", description: "", path: "/local/docs",
+        contentHash: "original", contentMatchesLibrary: false, foundIn: ["codex"], status: "managed",
+        runtimeAvailability: "shadowed", installMethod: "copied" },
+        { id: "docs", name: "Docs", skillKey: "docs", description: "", path: "/local/docs",
+          contentHash: "original", foundIn: ["opencode"], status: "managed", runtimeAvailability: "enabled",
+          runtimeConfidence: "inferred" }]}
+      states={[{ targetId: "ssh:a:codex", status: "managed", lifecycleStatus: "applied",
+        managedResourceCount: 1, warningCount: 0, errorCount: 0,
+        remoteDeployment: [{ id: "docs", kind: "skill", path: "/remote/docs", contentHash: "prior" }] }]} />);
+    expect(screen.getByText("Agent copies").parentElement).toHaveTextContent("Copied · Changes pending · Shadowed");
+    expect(screen.getByText("Agent copies").parentElement).toHaveTextContent("Likely enabled");
+    expect(screen.getAllByText(/original · \/local\/docs/)).toHaveLength(1);
+    expect(screen.getByText("Last applied · not verified").parentElement).toHaveTextContent("/remote/docs");
+    fireEvent.click(screen.getByText("Codex on server"));
+    expect(open).toHaveBeenCalledWith("ssh:a:codex");
+  });
   it("does not read a previous Skill's selection when switching to a slow or empty tree", async () => {
     const onReadFile = vi.fn().mockImplementation(async (_id, path) => ({ path, kind: "text", content: "Previous contents" }));
     let resolveTree!: (nodes: []) => void;

@@ -1355,6 +1355,16 @@ button.skill-tag-chip:focus-visible {
 
 .ui-detail-list dt {
   color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.deployment-path {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.deployment-copy + .deployment-copy {
+  margin-top: var(--space-2);
 }
 
 .ui-detail-list dd {

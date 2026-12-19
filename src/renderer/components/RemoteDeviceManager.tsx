@@ -1,4 +1,4 @@
-import { Server, Pencil, RefreshCw, Trash2, Settings2 } from "lucide-react";
+import { Server, Pencil, RefreshCw, Trash2, Settings2, Eye } from "lucide-react";
 import { AgentDeviceHeader } from "./AgentDeviceHeader";
 import { AgentSelectionRow } from "./AgentSelectionRow";
 import { DiagnosticMessage } from "./ui/DiagnosticCopyButton";
@@ -54,6 +54,7 @@ interface RemoteDeviceManagerProps {
   onRemove(id: string): Promise<void>;
   onRefreshDevice(id: string): Promise<void>;
   onOpenProfile(targetId: string): void;
+  onInspectEnvironment?(target: TargetInfo): void;
 }
 
 export interface RemoteDeviceManagerHandle {
@@ -97,6 +98,7 @@ export const RemoteDeviceManager = forwardRef<RemoteDeviceManagerHandle, RemoteD
   onUpdate,
   onRemove,
   onRefreshDevice,
+  onInspectEnvironment,
   onOpenProfile
 }, forwardedRef) => {
   const { localeTag, t } = useI18n();
@@ -411,7 +413,10 @@ export const RemoteDeviceManager = forwardRef<RemoteDeviceManagerHandle, RemoteD
                       onConfigure={available ? () => onOpenProfile(endpoint.id) : undefined}
                     />
                     </span>
-                    <span className="remote-agent-row__action" />
+                    <span className="remote-agent-row__action">
+                      {onInspectEnvironment && <IconButton size="compact" variant="ghost" label={t("Inspect environment")}
+                        onClick={() => onInspectEnvironment(target)}><Eye /></IconButton>}
+                    </span>
                   </header>
                 </article>
               );

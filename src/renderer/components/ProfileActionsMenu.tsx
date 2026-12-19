@@ -1,5 +1,5 @@
 import type { CSSProperties, Ref } from "react";
-import { Columns2, Copy, History, Pencil, RefreshCw, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Columns2, Copy, History, Monitor, Pencil, RefreshCw, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { ActionMenu, ActionMenuItem } from "./ui";
 
@@ -11,6 +11,7 @@ interface ProfileActionsMenuProps {
   compareDescription?: string;
   appliedRestoreAvailable?: boolean;
   appliedRestoreDescription?: string;
+  onDeployments?(): void;
   onCompare?(): void;
   onEdit?(): void;
   onRefresh?(): void;
@@ -32,6 +33,7 @@ export const ProfileActionsMenu = ({
   compareDescription,
   appliedRestoreAvailable = false,
   appliedRestoreDescription,
+  onDeployments,
   onCompare,
   onEdit,
   onRefresh,
@@ -55,6 +57,7 @@ export const ProfileActionsMenu = ({
       {onEdit ? <ActionMenuItem disabled={disabled} onClick={onEdit}><Pencil size={15} /><span>{t("Edit Profile")}</span></ActionMenuItem> : null}
       {onRefresh ? <ActionMenuItem disabled={disabled || refreshing || refreshDisabled} onClick={onRefresh}><RefreshCw size={15} className={refreshing ? "is-spinning" : undefined} /><span>{t("Refresh Profiles")}</span></ActionMenuItem> : null}
       {onAnalyze ? <ActionMenuItem disabled={disabled} onClick={onAnalyze}><Sparkles size={15} aria-hidden="true" /><span>{t("Analyze Profile")}</span></ActionMenuItem> : null}
+      {onDeployments && <ActionMenuItem disabled={disabled} onClick={onDeployments}><Monitor size={15} /><span>{t("Profile deployments")}</span></ActionMenuItem>}
       {onCompare ? <ActionMenuItem
         disabled={disabled || compareDisabled}
         title={compareDescription}

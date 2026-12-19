@@ -6,6 +6,7 @@ import {
   CopyPlus,
   Check,
   GripVertical,
+  Eye,
   Layers3,
   LoaderCircle,
   Monitor,
@@ -114,6 +115,7 @@ interface TargetWorkspaceProps {
   onReviewEnvironment(): void;
   onReviewLocalSkills(): void;
   onCreateProfileFromTarget(targetId: string, returnFocus?: HTMLElement | null): void;
+  onInspectEnvironment?(target: TargetInfo): void;
   onManageSkills(targetId: string): void;
   onPreviewRollback(backupId: string): void;
   onCancelRollback(): void;
@@ -182,6 +184,7 @@ const TargetRowActions = ({
   turnOffDisabled,
   onCapture,
   onManageSkills,
+  onInspectEnvironment,
   onToggleDiagnostics
 }: {
   target: TargetInfo;
@@ -197,6 +200,7 @@ const TargetRowActions = ({
   turnOffDisabled: boolean;
   onCapture(returnFocus?: HTMLElement | null): void;
   onManageSkills(): void;
+  onInspectEnvironment?(): void;
   onToggleDiagnostics(): void;
 }) => {
   const { t } = useI18n();
@@ -293,6 +297,9 @@ const TargetRowActions = ({
             <Layers3 size={15} aria-hidden="true" />
             <span>{configureLabel}</span>
           </ActionMenuItem>
+          {onInspectEnvironment && <ActionMenuItem onClick={() => run(onInspectEnvironment)}>
+            <Eye size={15} aria-hidden="true" /><span>{t("Inspect environment")}</span>
+          </ActionMenuItem>}
           <ActionMenuItem
             disabled={!installed}
             title={installed ? undefined : t("{{name}} is not detected", { name: target.name })}
@@ -388,6 +395,7 @@ export const TargetWorkspace = ({
   onReviewLocalSkills,
   onCreateProfileFromTarget,
   onManageSkills,
+  onInspectEnvironment,
   onPreviewRollback,
   onCancelRollback,
   onRestoreRollback,
@@ -659,6 +667,7 @@ export const TargetWorkspace = ({
                   onCapture={(returnFocus) =>
                     onCreateProfileFromTarget(target.id, returnFocus)}
                   onManageSkills={() => onManageSkills(target.id)}
+                  onInspectEnvironment={onInspectEnvironment && (() => onInspectEnvironment(target))}
                   onToggleDiagnostics={() => setExpandedTargetId(isExpanded ? undefined : target.id)}
                   onAdvancedSetup={() => setAdvancedTargetId(target.id)}
                   onTurnOff={() => setTurnOffTargetId(target.id)}
@@ -788,6 +797,7 @@ export const TargetWorkspace = ({
           onRemove={onRemoveRemoteDevice}
           onRefreshDevice={onRefreshRemoteDevice}
           onOpenProfile={onConfigure}
+          onInspectEnvironment={onInspectEnvironment}
         />
       </div>
 

@@ -121,6 +121,7 @@ import { SkillSourceView } from "./SkillSourceView";
 import { SkillGroupView } from "./SkillGroupView";
 import type { SkillUpdateActivity } from "../skillUpdateActivity";
 import type { SkillUpdateRun } from "../skillUpdateQueue";
+import { SkillDeploymentDetails } from "./SkillDeploymentDetails";
 import { SkillFileBrowserDialog } from "./SkillFileBrowserDialog";
 import { SkillCleanupDetailsFooter } from "./SkillCleanupDetailsFooter";
 import { SkillUpdateSettingsDialog } from "./SkillUpdateSettingsDialog";
@@ -198,6 +199,10 @@ import {
 type SkillMenuAction = "update" | "review" | "availability" | "tags" | "settings" | "merge" | "remove";
 
 interface SkillLibraryPanelProps {
+  states?: import("../../shared/types").TargetManagementState[];
+  projects?: import("../../shared/types").ProjectSummary[];
+  onInspectAgent?(id: string): void;
+  onInspectProject?(id: string): void;
   onOpenLocalSkills?(): void;
   onRefreshSkills?(): void;
   model: SkillLibraryPanelModel;
@@ -207,7 +212,7 @@ interface SkillLibraryPanelProps {
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
 
-export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefreshSkills }: SkillLibraryPanelProps) => {
+export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onInspectProject, actions, onOpenLocalSkills, onRefreshSkills }: SkillLibraryPanelProps) => {
   const { formatDate, localeTag, t } = useI18n();
   const {
     status,
@@ -2276,6 +2281,10 @@ export const SkillLibraryPanel = ({ model, actions, onOpenLocalSkills, onRefresh
           update={updatesById.get(inspectedSkill.id)}
           profileNames={skillUsage[inspectedSkill.id] ?? []}
           inventoryNotice={inventoryNotice}
+          deploymentDetails={states && <SkillDeploymentDetails skill={inspectedSkill} inventory={skillInventory}
+            notice={inventoryNotice} states={states} projects={projects ?? []} names={targetNames}
+            onAgent={(id) => { setBrowsingSkill(undefined); onInspectAgent?.(id); }}
+            onProject={(id) => { setBrowsingSkill(undefined); onInspectProject?.(id); }} />}
           installations={installsFor(inspectedSkill.id).map((install) => ({
             agents: install.foundIn.map((id) => targetNameFor(id, targetNames, id)).join(", "),
             path: install.path,

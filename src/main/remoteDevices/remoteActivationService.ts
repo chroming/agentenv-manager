@@ -287,6 +287,8 @@ const publicStateFor = (
   state: RemoteEndpointState | undefined
 ): TargetManagementState => ({
   targetId: endpoint.id,
+  remoteDeployment: state?.managedResources?.filter((item) => !item.paused && (item.kind === "skill" || item.kind === "instructions"))
+    .map(({ kind, id, path, contentHash, invocationMode }) => ({ kind, id, path, contentHash, invocationMode })),
   activeProfileId: state?.activeProfileId,
   activeProfileName: state?.appliedProfileSnapshot?.profileName,
   appliedProfileHash: state?.appliedProfileHash,

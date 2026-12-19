@@ -1250,6 +1250,18 @@ describe("App", () => {
     expect(within(workspace).queryByRole("region", { name: "Profile status" })).toBeNull();
   });
 
+  it("inspects the detected environment without preparing an Apply", async () => {
+    const api = installApi({ listTargetStates: vi.fn().mockResolvedValue([managedState()]) });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "More actions for OpenCode" }));
+    fireEvent.click(await screen.findByText("Inspect environment"));
+    const dialog = await screen.findByRole("dialog", { name: "Inspect environment" });
+    expect(dialog).toHaveTextContent("Daily Coding");
+    expect(dialog).toHaveTextContent("MCP");
+    expect(api.previewApply).not.toHaveBeenCalled();
+    expect(api.applyProfile).not.toHaveBeenCalled();
+  });
+
   it("keeps applied local overrides in Agent detail without promoting them globally", async () => {
     installApi({
       listTargetStates: vi.fn().mockResolvedValue([
@@ -3919,6 +3931,15 @@ describe("App", () => {
     );
     expect(document.querySelector(".profile-hero")).not.toHaveTextContent("Applied Jul 9");
     fireEvent.keyDown(document, { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("button", { name: "2 Agents · Active" }));
+    const deployments = await screen.findByRole("dialog", { name: "Profile deployments" });
+    expect(api.previewApply).not.toHaveBeenCalled();
+    fireEvent.click(within(deployments).getAllByText("Check differences")[1]);
+    await within(deployments).findByText(/opencode.jsonc/);
+    expect(api.previewApply).toHaveBeenCalledExactlyOnceWith("daily-coding", "opencode");
+    expect(api.applyProfile).not.toHaveBeenCalled();
+    fireEvent.click(within(deployments).getByText("Close"));
 
     await editProfileInstructions("# Updated Agent\n");
     await waitFor(() => expect(api.saveProfile).toHaveBeenCalledTimes(1));

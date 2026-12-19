@@ -93,6 +93,7 @@ import {
 import { QuickOpen } from "./components/QuickOpen";
 import { ProfileList } from "./components/ProfileList";
 import { ResourceIcon } from "./components/ResourceIconPicker";
+import { DeploymentDialog, type DeploymentView } from "./components/DeploymentDialog";
 import { ProfileActionsMenu } from "./components/ProfileActionsMenu";
 import { ProfileAnalysisDialog } from "./components/ProfileAnalysisDialog";
 import { useAIPreferences } from "./hooks/useAIPreferences";
@@ -141,6 +142,7 @@ import {
   ControlGroup,
   focusInitialActionMenuItem,
   IconButton,
+  TextAction,
   InspectorHeader,
   ObjectSwitcher,
   PageHeader,
@@ -371,6 +373,7 @@ const AppContent = ({
   const profileActionsButtonRef = useRef<HTMLButtonElement>(null);
   const profileActionsMenuRef = useRef<HTMLDivElement>(null);
   const aiPreferences = useAIPreferences();
+  const [deployment, setDeployment] = useState<DeploymentView>();
   const [profileAnalysis, setProfileAnalysis] = useState<{ profileId: string; targetId: string; profileName: string; targetName: string }>();
   const profileSearchInputRef = useRef<HTMLInputElement>(null);
   const skillSearchInputRef = useRef<HTMLInputElement>(null);
@@ -1942,6 +1945,10 @@ const AppContent = ({
           status: t(profileDeploymentStatusLabels[selectedProfileDeployment.state])
         })
       : undefined;
+  const showDeployments = () => {
+    setIsProfileActionsOpen(false);
+    if (draftProfile) setDeployment({ kind: "profile", id: draftProfile.id, name: draftProfile.manifest.name });
+  };
   const selectedProfileDeploymentTitle = selectedProfileDeployment?.items
     .map((application) => t("{{name}} · {{status}}", {
       name: application.name,
@@ -3465,12 +3472,12 @@ const AppContent = ({
           <span className="profile-action-status__primary">{readinessActionText}</span>
         ) : null}
           {selectedProfileDeploymentLabel ? (
-            <StatusHint
-              icon={<Monitor />}
-              value={selectedProfileDeployment?.items.length}
-              label={selectedProfileDeploymentLabel}
-              detail={selectedProfileDeploymentTitle}
-            />
+            <TextAction className="profile-action-status__action"
+              aria-label={selectedProfileDeploymentLabel}
+              disabled={busy || profileSaveWorking} onClick={showDeployments}>
+              <StatusHint icon={<Monitor />} value={selectedProfileDeployment?.items.length}
+                label={selectedProfileDeploymentLabel} detail={selectedProfileDeploymentTitle} />
+            </TextAction>
           ) : null}
       </span>
       {readiness.remediationLabel ? (
@@ -3515,6 +3522,7 @@ const AppContent = ({
         </IconButton>
         {isProfileActionsOpen ? (
           <ProfileActionsMenu
+            onDeployments={selectedProfileDeployment?.items.length ? showDeployments : undefined}
             disabled={busy}
             onEdit={() => { setIsProfileActionsOpen(false); openEditProfileDialog(); }}
             onRefresh={() => { setIsProfileActionsOpen(false); void profileRefresh.refresh(); }}
@@ -3601,6 +3609,16 @@ const AppContent = ({
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
       />
+      {deployment && <DeploymentDialog view={deployment} states={targetStates} targets={profileTargets}
+        checking={environmentScanStatus === "checking" || skillInventoryRefreshing}
+        inventory={skillInventory} scanReady={environmentScanStatus === "ready" && !skillInventoryRefreshing && !skillInventoryIssues.some((issue) => issue.severity === "error")}
+        snapshots={nativeInstructionSnapshots} instructionIssues={nativeInstructionIssues}
+        mcp={nativeMcpConnections} issues={nativeMcpIssues} onClose={() => setDeployment(undefined)}
+        onSelect={(id) => {
+          setDeployment(undefined);
+          if (deployment.kind === "agent") openAgentConfiguration(id);
+          else selectTarget(id);
+        }} />}
       {profileAnalysis ? <ProfileAnalysisDialog {...profileAnalysis} onClose={() => setProfileAnalysis(undefined)} /> : null}
       <ProfileSidebar
         targets={profileTargets}
@@ -3666,6 +3684,15 @@ const AppContent = ({
               }
             />
             <SkillLibraryPanel
+              states={targetStates} projects={projects}
+              onInspectAgent={(id) => {
+                const target = profileTargets.find((item) => item.id === id);
+                if (target) setDeployment({ kind: "agent", target });
+              }}
+              onInspectProject={(projectId) => {
+                setProjectOpenRequest({ requestId: Date.now(), projectId });
+                openWorkspaceNow("projects");
+              }}
               onOpenLocalSkills={() => { void openSkillDiscoveries(); }}
               onRefreshSkills={() => { void refreshSkills(); }}
               model={{
@@ -4393,6 +4420,7 @@ const AppContent = ({
           />
         ) : activeWorkspace === "targets" ? (
             <TargetWorkspace
+              onInspectEnvironment={(target) => setDeployment({ kind: "agent", target })}
               targets={targets}
               remoteDevices={remote.devices}
               remoteEndpoints={remote.endpoints}

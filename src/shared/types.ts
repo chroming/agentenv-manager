@@ -2069,6 +2069,7 @@ export interface TargetRecoveryState {
 
 export interface TargetManagementState {
   targetId: string;
+  remoteDeployment?: Array<Pick<ManagedResourceSnapshot, "kind" | "id" | "path" | "contentHash" | "invocationMode">>;
   activeProfileId?: string;
   activeProfileName?: string;
   appliedProfileHash?: string;

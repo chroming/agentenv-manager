@@ -331,6 +331,9 @@ describe("remote Profile activation", () => {
       expect.objectContaining({
         targetId: endpoint.id,
         activeProfileId: profile.manifest.id,
+        remoteDeployment: expect.arrayContaining([expect.objectContaining({
+          kind: "skill", path: expect.stringMatching(/skills\/review$/)
+        })]),
         lifecycleStatus: "applied"
       })
     ]);

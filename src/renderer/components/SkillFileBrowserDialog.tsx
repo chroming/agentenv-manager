@@ -26,6 +26,7 @@ interface SkillFileBrowserDialogProps {
   profileNames?: string[];
   installations?: Array<{ agents: string; path: string; method: string; status: string }>;
   inventoryNotice?: string;
+  deploymentDetails?: React.ReactNode;
   onUpdateSettings?(): void;
   onReviewProfiles?(): void;
   dialogRef: RefObject<HTMLElement | null>;
@@ -59,6 +60,7 @@ export const SkillFileBrowserDialog = ({
   profileNames = [],
   installations = [],
   inventoryNotice,
+  deploymentDetails,
   onUpdateSettings,
   onReviewProfiles,
   dialogRef,
@@ -95,9 +97,11 @@ export const SkillFileBrowserDialog = ({
       action: onUpdateSettings ? <TextAction onClick={onUpdateSettings}>{t("Update settings")}</TextAction> : undefined },
     { label: t("Profiles"), value: profileNames.join("\n") || t("Not referenced"),
       action: onReviewProfiles && profileNames.length > 0 ? <TextAction onClick={onReviewProfiles}>{t("Review Profiles")}</TextAction> : undefined },
-    { label: t("Agent copies"), value: [installations.length ? installations.map((install) =>
+    ...(deploymentDetails ? [] : [{ label: t("Agent copies"), value: [installations.length ? installations.map((install) =>
       `${install.agents} · ${install.method} · ${install.status}\n${install.path}`
-    ).join("\n\n") : inventoryNotice ? undefined : t("No detected copies"), inventoryNotice].filter(Boolean).join("\n\n") },
+    ).join("\n\n") : inventoryNotice ? undefined : t("No detected copies"), inventoryNotice].filter(Boolean).join("\n\n") }]),
+  ];
+  const sourceItems = [
     { label: t("Library path"), value: skill.path },
     { label: t("Source"), value: skill.source ?? skill.upstream?.locator ?? t("Local") },
     ...(skill.version ? [{ label: t("Version"), value: skill.version }] : []),
@@ -220,6 +224,8 @@ export const SkillFileBrowserDialog = ({
       </div>
       <DialogBody hidden={tab !== "details"} id={tab === "details" ? "skill-inspector-panel" : undefined} role="tabpanel" aria-labelledby="skill-inspector-details">
         <DetailList items={detailItems} />
+        {tab === "details" && deploymentDetails}
+        <DetailList items={sourceItems} />
       </DialogBody>
       <div hidden={tab !== "files"} className="skill-file-browser__body" id={tab === "files" ? "skill-inspector-panel" : undefined} role="tabpanel" aria-labelledby="skill-inspector-files">
         <aside className="skill-file-tree" aria-label={t("Skill file tree")}>
