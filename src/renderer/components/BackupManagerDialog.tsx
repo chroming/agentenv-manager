@@ -1,3 +1,4 @@
+import { CopyPathButton } from "./CopyPathButton";
 import { useState, type RefObject } from "react";
 import {
   ChevronRight,
@@ -199,7 +200,7 @@ export const BackupManagerDialog = ({
                 preview.files.map((file, index) => (
                   <div className="backup-preview-file" key={`${file.path}:${index}`}>
                     <FileTypeIcon kind={file.kind ?? "file"} path={file.path} />
-                    <code title={file.path}>{file.path}</code>
+                    <div className="review-path"><code title={file.path}>{file.path}</code><CopyPathButton path={file.path} /></div>
                     {file.state === "missing" ? (
                       <span>{t("Missing before change")}</span>
                     ) : null}

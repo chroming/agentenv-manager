@@ -107,6 +107,7 @@ describe("AI assistance surfaces", () => {
     expect(screen.getByText("Issue 4").closest("details")).not.toBeNull();
     fireEvent.click(screen.getByText("More findings (2)"));
     expect(screen.getByText("Edit 4")).toBeVisible();
+    fireEvent.click(screen.getByText("Evidence and scope"));
     fireEvent.click(screen.getByRole("button", { name: "With Profile" }));
     await screen.findByText("test added");
     expect(api.generateAIAnalysis).not.toHaveBeenCalled();

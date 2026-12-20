@@ -13560,6 +13560,7 @@ describe("Electron UI profile switching e2e", () => {
       fixture.innerHTML = html;
       document.body.append(fixture);
     }, markup);
+    await page.locator("#diagnostic-layout-fixture details summary").click();
     for (const width of [920, 1180, 1440]) {
       await resizeAppWindow(page, width, 680);
       const geometry = await page.locator(".diagnostic-issue-dialog").evaluate((dialog) => {

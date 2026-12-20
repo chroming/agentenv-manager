@@ -100,14 +100,18 @@ export const DiagnosticIssueDialog = ({
           </section>
           {issue.context ? (
             <section>
-              <h3>{t("Operation context")}</h3>
-              <pre>{JSON.stringify(issue.context, null, 2)}</pre>
+              <details className="review-technical">
+                <summary>{t("Operation context")}</summary>
+                <pre>{JSON.stringify(issue.context, null, 2)}</pre>
+              </details>
             </section>
           ) : null}
           {issue.error.stack ? (
             <section>
-              <h3>{t("Stack trace")}</h3>
-              <pre>{issue.error.stack}</pre>
+              <details className="review-technical">
+                <summary>{t("Stack trace")}</summary>
+                <pre>{issue.error.stack}</pre>
+              </details>
             </section>
           ) : null}
           {(issue.error.causes ?? []).map((cause, index) => (

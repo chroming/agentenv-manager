@@ -22,9 +22,13 @@ describe("SkillFileBrowserDialog", () => {
       states={[{ targetId: "ssh:a:codex", status: "managed", lifecycleStatus: "applied",
         managedResourceCount: 1, warningCount: 0, errorCount: 0,
         remoteDeployment: [{ id: "docs", kind: "skill", path: "/remote/docs", contentHash: "prior" }] }]} />);
-    expect(screen.getByText("Agent copies").parentElement).toHaveTextContent("Copied · Changes pending · Shadowed");
+    const copy = screen.getByText("Codex").closest("details")!;
+    expect(copy).toHaveTextContent("Changes pending");
+    fireEvent.click(copy.querySelector("summary")!);
+    expect(within(copy).getByText(/Copied · Version: original/)).toBeVisible();
+    expect(copy).toHaveTextContent("Shadowed");
     expect(screen.getByText("Agent copies").parentElement).toHaveTextContent("Likely enabled");
-    expect(screen.getAllByText(/original · \/local\/docs/)).toHaveLength(1);
+    expect(screen.getAllByText("/local/docs")).toHaveLength(1);
     expect(screen.getByText("Last applied · not verified").parentElement).toHaveTextContent("/remote/docs");
     fireEvent.click(screen.getByText("Codex on server"));
     expect(open).toHaveBeenCalledWith("ssh:a:codex");

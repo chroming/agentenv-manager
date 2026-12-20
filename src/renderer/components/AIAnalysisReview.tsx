@@ -119,13 +119,18 @@ export const AIAnalysisReview = ({ subject, standalone = false, onClose, closeRe
       <AIResponseNotice result={record} busy={Boolean(busy)} onRetrySave={() => void prepare(true)} />
       {record.partial && !record.responseIssues?.length ? <Notice tone="warning">{t(partialMessage)}</Notice> : null}
       <AIReviewFindings items={visibleFindings} />
-      <details className="ai-review-details"><summary>{remainingFindings.length ? t("More findings ({{count}})", { count: remainingFindings.length }) : t("Evidence and scope")}</summary><div className="skill-summary-content">
-      <AIReviewFindings items={remainingFindings} />
-      <AIOriginalResponse result={record} />
+      {remainingFindings.length > 0 && <details className="ai-review-details">
+        <summary>{t("More findings ({{count}})", { count: remainingFindings.length })}</summary>
+        <AIReviewFindings items={remainingFindings} />
+      </details>}
+      <details className="ai-review-details"><summary>{t("Evidence and scope")}</summary><div className="skill-summary-content">
       <p className="muted">{t("AI-generated")} · {record.model} · {formatDate(record.generatedAt)}</p>
       <div className="skill-summary-files">{[...new Set(record.findings.flatMap((finding) => finding.evidence))].map((id) => <TextAction key={id} onClick={() => setEvidence(evidence === id ? "" : id)}>{record.documents.find((doc) => doc.id === id)?.label ?? id}</TextAction>)}</div>
       {shownDocument ? <SyntaxCodePreview path="evidence.md" code={shownDocument.content} /> : null}
-      {record.limitations.map((limitation, index) => <p className="muted" key={index}>{t(limitation)}</p>)}
+      {!!record.limitations.length && <ul className="review-reasons muted">
+        {record.limitations.map((limitation, index) => <li key={index}>{t(limitation)}</li>)}
+      </ul>}
+      <AIOriginalResponse result={record} />
       <p className="muted">{t("AI review is not a safety guarantee. Check the original diff when in doubt.")}</p>
       </div></details>
     </div> : null}
