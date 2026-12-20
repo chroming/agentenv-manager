@@ -70,6 +70,20 @@ const setup = async () => {
 };
 
 describe("conversation index store", () => {
+  it("counts only structured Skill calls from recently active allowed sources", async () => {
+    const { store: index } = await setup();
+    const toolText = [
+      { type: "tool_use", name: "Skill", input: { skill: "review" } },
+      { type: "tool", tool: "skill", state: { input: { name: "drawing" } } },
+      { type: "tool_result", name: "Skill", input: { skill: "not-a-call" } }
+    ].map(row => JSON.stringify(row)).join("\n");
+    index.upsert({ ...detail, toolText, updatedAt: new Date().toISOString(),
+      origin: { sourceKey: "local", deviceId: "local", deviceName: "local", historyPath: candidate.source.locator, readOnly: false } }, candidate);
+    expect(await index.skillCalls(["local"])).toEqual(["review", "drawing"]);
+    expect(await index.skillCalls(["remote"])).toBeNull();
+    expect(await index.skillCalls([])).toBeNull();
+  });
+
   it("removes every local file projection without touching a remote history at the same path", async () => {
     const { store: index } = await setup();
     for (const [id, deviceId] of [["local-1","local"],["local-2","local"],["remote-1","ssh-device"]]) {

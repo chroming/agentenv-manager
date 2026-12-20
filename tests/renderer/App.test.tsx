@@ -453,6 +453,7 @@ const installApi = (overrides: Partial<AgentEnvApi> = {}) => {
     removeProjectSkill: vi.fn().mockRejectedValue(new Error("Project unavailable")),
     listProjectRecovery: vi.fn().mockResolvedValue([]),
     restoreProjectRecovery: vi.fn().mockRejectedValue(new Error("Project unavailable")),
+    recentSkillCalls: vi.fn().mockResolvedValue(null),
     environmentHistory: vi.fn().mockResolvedValue([]),
     listSkillVersions: vi.fn().mockResolvedValue([]),
     compareSkillVersions: vi.fn().mockResolvedValue([]),

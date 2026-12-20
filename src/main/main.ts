@@ -1199,6 +1199,7 @@ const createServices = async (
     return loadedConversationService;
   };
   const conversationService: ConversationService = {
+    recentSkillCalls: () => loadConversationService().then(service => service.recentSkillCalls()),
     previewDelete: (id) => loadConversationService().then((service) => service.previewDelete(id)),
     delete: (id) => loadConversationService().then((service) => service.delete(id)),
     restoreDeleted: (id) => loadConversationService().then((service) => service.restoreDeleted(id)),

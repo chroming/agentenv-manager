@@ -177,6 +177,7 @@ const api: AgentEnvApi = {
   listRemoteEndpoints: (forceRefresh) =>
     ipcRenderer.invoke("remote-endpoints:list", forceRefresh),
   listRemoteTargetStates: () => ipcRenderer.invoke("remote-endpoints:list-states"),
+  recentSkillCalls: () => ipcRenderer.invoke("conversations:skill-calls"),
   listConversations: (input) => ipcRenderer.invoke("conversations:list", input),
   searchConversations: (input) => ipcRenderer.invoke("conversations:search", input),
   readConversation: (id, input) => ipcRenderer.invoke("conversations:read", id, input),

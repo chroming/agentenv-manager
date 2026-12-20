@@ -5,6 +5,8 @@ import { FilterReset, SelectControl } from "../ui";
 
 interface SkillLibraryFiltersProps {
   availableTags: readonly string[];
+  review: import("../../skillReview").ReviewFilter;
+  onReview(value: import("../../skillReview").ReviewFilter): void;
   activeCount: number;
   statusFilter: SkillLibraryViewState["statusFilter"];
   sourceFilter: SkillLibraryViewState["sourceFilter"];
@@ -17,7 +19,7 @@ interface SkillLibraryFiltersProps {
 
 export function SkillLibraryFilters({
   availableTags,
-  activeCount,
+  activeCount, review, onReview,
   statusFilter,
   sourceFilter,
   tagFilter,
@@ -100,6 +102,16 @@ export function SkillLibraryFilters({
           <option value="outside">{t("Unmanaged")}</option>
           <option value="left-unmanaged">{t("Left unmanaged")}</option>
           <option value="not-installed">{t("Not installed")}</option>
+        </SelectControl>
+      </label>
+      <label>
+        <span>{t("Library review")}</span>
+        <SelectControl controlWidth="fill" aria-label={t("Library review")} value={review}
+          onChange={event => onReview(event.currentTarget.value as typeof review)}>
+          <option value="all">{t("All")}</option>
+          <option value="duplicates">{t("Identical content")}</option>
+          <option value="removed">{t("Removed upstream")}</option>
+          <option value="unobserved">{t("No recorded calls (90 days)")}</option>
         </SelectControl>
       </label>
       <FilterReset disabled={activeCount === 0} onReset={onReset} />

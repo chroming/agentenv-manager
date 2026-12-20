@@ -1,3 +1,5 @@
+import { reviewEvidence, type ReviewFilter } from "../skillReview";
+import { SkillBatchDialog } from "./SkillBatchDialog";
 import { SkillRemovalDialog } from "./SkillRemovalDialog";
 import {
   Fragment,
@@ -199,8 +201,10 @@ import {
 type SkillMenuAction = "update" | "review" | "availability" | "tags" | "settings" | "merge" | "remove";
 
 interface SkillLibraryPanelProps {
+  targets?: import("../../shared/types").TargetInfo[];
   states?: import("../../shared/types").TargetManagementState[];
   projects?: import("../../shared/types").ProjectSummary[];
+  onBatchChanged?(): void;
   onInspectAgent?(id: string): void;
   onInspectProject?(id: string): void;
   onOpenLocalSkills?(): void;
@@ -212,7 +216,7 @@ interface SkillLibraryPanelProps {
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
 
-export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onInspectProject, actions, onOpenLocalSkills, onRefreshSkills }: SkillLibraryPanelProps) => {
+export const SkillLibraryPanel = ({ model, targets, states, projects, onBatchChanged, onInspectAgent, onInspectProject, actions, onOpenLocalSkills, onRefreshSkills }: SkillLibraryPanelProps) => {
   const { formatDate, localeTag, t } = useI18n();
   const {
     status,
@@ -766,8 +770,20 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
     setGithubApiRetryAvailable(false);
   }, [activeTool]);
 
-  const installsFor = (libraryId: string) =>
-    skillInventory.filter((skill) => skill.libraryId === libraryId || skill.id === libraryId);
+  const [review, setReview] = useState<ReviewFilter>("all");
+  const [batch, setBatch] = useState<"disable" | "remove">();
+  const [calls, setCalls] = useState<Set<string> | null>();
+  useEffect(() => {
+    if (review !== "unobserved") return;
+    let active = true;
+    setCalls(undefined);
+    void window.agentEnv.recentSkillCalls().then(names => {
+      if (active) setCalls(names ? new Set(names) : null);
+    }).catch(() => { if (active) setCalls(null); });
+    return () => { active = false; };
+  }, [review]);
+  const evidence = useMemo(() => reviewEvidence(librarySkills, skillInventory, states ?? []), [librarySkills, skillInventory, states]);
+  const installsFor = (id: string) => evidence.copies.get(id) ?? [];
   const inspectedSkill = browsingSkill
     ? librarySkills.find((skill) => skill.id === browsingSkill.id) ?? browsingSkill
     : undefined;
@@ -778,6 +794,10 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
       : undefined;
   const filteredSkills = sortLibrarySkills(librarySkills.filter((skill) => {
     const installs = installsFor(skill.id);
+    if (review === "duplicates" && (evidence.hashes.get(skill.contentHash)?.length ?? 0) < 2) return false;
+    if (review === "removed" && updatesById.get(skill.id)?.sourceStatus !== "removed") return false;
+    if (review === "unobserved" && (!calls || skill.readIssue ||
+        [skill.name, skill.id, ...installs.map(item => item.runtimeName)].some(name => name && calls.has(name)))) return false;
     const usage = skillUsage[skill.id] ?? [];
     const query = search.trim().toLowerCase();
     const matchesSearch =
@@ -797,7 +817,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
     const matchesTarget =
       targetFilter === "all" ||
       (targetFilter === "not-installed"
-        ? installs.length === 0
+        ? inventoryScanStatus === "ready" && !isRefreshingInventory && !scanIssues.some(issue => issue.code.startsWith("unreadable-") || issue.severity === "error") && !evidence.deployed.has(skill.id)
         : installs.some((install) => install.status === targetFilter));
     return (
       matchesSearch &&
@@ -808,11 +828,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
         skill,
         updatesById.get(skill.id)
       ) &&
-      (statusFilter === "disabled" || matchesSkillUsageFilter(
-        usageFilter,
-        usage.length > 0,
-        skill.globallyEnabled !== false
-      )) &&
+      matchesSkillUsageFilter(usageFilter, usage.length > 0) &&
       matchesTarget
     );
   }), skillView.sort, skillUsage);
@@ -845,7 +861,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
     actionReturnFocusRef.current = returnFocus;
     setOpenAction({ id: skillId, left, top });
   };
-  const advancedFilterCount = [sourceFilter, tagFilter, targetFilter, usageFilter].filter(
+  const advancedFilterCount = [sourceFilter, tagFilter, targetFilter, usageFilter, review].filter(
     (value) => value !== "all"
   ).length;
   const runAvailabilityChange = async (input: SkillAvailabilityInput) => {
@@ -1782,6 +1798,9 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
   };
   return (
     <section className="skill-library-panel" aria-label={t("Skill library")}>
+      {batch && <SkillBatchDialog hashes={evidence.hashes} skills={filteredSkills.filter(skill => batch === "remove" || skill.globallyEnabled !== false)}
+        remove={batch === "remove"} usage={skillUsage} onClose={() => setBatch(undefined)}
+        onChanged={() => onBatchChanged?.()} />}
       {summaryHistoryId ? <SkillSummaryHistoryDialog id={summaryHistoryId} onReviewVersion={onReviewVersion} onClose={() => setSummaryHistoryId(undefined)} /> : null}
       {tagAnalysisSkills ? <SkillTagSuggestionsDialog skills={tagAnalysisSkills} vocabulary={availableTags} onSave={onSetTags} onClose={() => setTagAnalysisSkills(undefined)} /> : null}
       <div className="library-control-deck">
@@ -1802,7 +1821,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
             onChange={(sort) => { updateSkillView({ sort }); onViewStateChange({ ...viewState, scrollTop: 0 }); }} />
           <CatalogFilters count={advancedFilterCount + Number(statusFilter !== "all")}
             summary={statusFilter === "enabled" ? t("Enabled") : statusFilter === "updates" ? t("Updates") : statusFilter === "disabled" ? t("Disabled") : undefined}>
-            <SkillLibraryFilters
+            <SkillLibraryFilters review={review} onReview={value => { setReview(value); onViewStateChange({ ...viewState, scrollTop: 0 }); }}
               availableTags={availableTags}
               activeCount={advancedFilterCount + Number(statusFilter !== "all")}
               statusFilter={statusFilter}
@@ -1811,7 +1830,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
               targetFilter={targetFilter}
               usageFilter={usageFilter}
               onChange={updateControls}
-              onReset={() => updateControls({ ...resetSkillLibraryFilterPatch, statusFilter: "all" })}
+              onReset={() => { setReview("all"); updateControls({ ...resetSkillLibraryFilterPatch, statusFilter: "all" }); }}
             />
           </CatalogFilters>
           </>} actions={<>
@@ -1827,7 +1846,10 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
               onClick={() => onPreviewAllLibrarySkillUpdates(visibleUpdateIds)}
             />
           ) : null}
-          <ToolbarOverflowMenu label={t("More Skill actions")} menuLabel={t("Skill actions")} items={[...catalogMenuItems, ...(aiPreferences.enabled("tags") ? [{
+          <ToolbarOverflowMenu label={t("More Skill actions")} menuLabel={t("Skill actions")} items={[...catalogMenuItems,
+            { id: "disable", label: t("Disable Skills…"), icon: <Power size={15} />, disabled: isBusy || !filteredSkills.some(skill => skill.globallyEnabled !== false), onSelect: () => setBatch("disable") },
+            { id: "remove", label: t("Remove Skills…"), icon: <Trash2 size={15} />, disabled: isBusy || !filteredSkills.length, onSelect: () => setBatch("remove") },
+            ...(aiPreferences.enabled("tags") ? [{
             id: "ai-tags", label: t("AI tags..."), icon: <Sparkles size={15} />, disabled: filteredSkills.length === 0,
             onSelect: () => setTagAnalysisSkills(filteredSkills)
           }] : [])]} />
@@ -1856,7 +1878,10 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
           {!isLoading && librarySkills.length === 0 ? (
             <p className="muted library-empty">{t("Import a skill from a folder or repository to start the library.")}</p>
           ) : null}
-          {librarySkills.length > 0 && filteredSkills.length === 0 ? (
+          {review === "unobserved" && <p className="muted library-empty">{t(calls === undefined ? "Loading..." : calls === null ?
+            "No reliable Skill calls in enabled history sources." : "Based only on indexed tool calls in conversations active in the last 90 days. Missing evidence does not mean unused.")}</p>}
+          {targetFilter === "not-installed" && inventoryNotice && <p className="muted library-empty">{inventoryNotice}</p>}
+          {librarySkills.length > 0 && filteredSkills.length === 0 && !(review === "unobserved" && !calls) ? (
             <p className="muted library-empty">{t("No skills match the current filters.")}</p>
           ) : null}
           {filteredSkills.map((skill) => {
@@ -2283,7 +2308,7 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
           update={updatesById.get(inspectedSkill.id)}
           profileNames={skillUsage[inspectedSkill.id] ?? []}
           inventoryNotice={inventoryNotice}
-          deploymentDetails={states && <SkillDeploymentDetails skill={inspectedSkill} inventory={skillInventory}
+          deploymentDetails={states && <SkillDeploymentDetails targets={targets} skill={inspectedSkill} inventory={skillInventory}
             notice={inventoryNotice} states={states} projects={projects ?? []} names={targetNames}
             onAgent={(id) => { setBrowsingSkill(undefined); onInspectAgent?.(id); }}
             onProject={(id) => { setBrowsingSkill(undefined); onInspectProject?.(id); }} />}
@@ -2853,14 +2878,14 @@ export const SkillLibraryPanel = ({ model, states, projects, onInspectAgent, onI
                         text={item.path}
                         tooltipClassName="library-source-tooltip"
                       />
-                      {item.modifiedAt ? (
-                        <small>{t("Modified")} · {formatDate(item.modifiedAt)}</small>
-                      ) : null}
                       <small>
-                        {item.libraryId ? `${t("Library")}: ${item.libraryId}` : t("Not in Library")}
+                        {[item.modifiedAt && t("Modified") + ": " + formatDate(item.modifiedAt),
+                          item.libraryId ? t("Library") + ": " + item.libraryId : t("Not in Library")].filter(Boolean).join(" · ")}
                       </small>
                       {isSharedSkillInventoryEntry(item) ? <small>{t("Shared compatibility location")}</small> : null}
-                      {(item.runtimeIssues ?? []).map((issue) => (
+                      {(item.runtimeIssues ?? []).filter(issue => !item.runtimeStates?.some(state =>
+                        state.issues.some(other => other.code === issue.code && other.message === issue.message)
+                      )).map((issue) => (
                         <PreviewText
                           ariaLabel={t("Full runtime issue for {{path}}", { path: item.path })}
                           className="cleanup-option-path"

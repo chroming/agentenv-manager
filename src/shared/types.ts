@@ -203,6 +203,7 @@ export interface AgentEnvApi {
   probeRemoteDevice?(id: string, forceRefresh?: boolean): Promise<RemoteDeviceProbe>;
   listRemoteEndpoints?(forceRefresh?: boolean): Promise<RemoteAgentEndpoint[]>;
   listRemoteTargetStates?(): Promise<TargetManagementState[]>;
+  recentSkillCalls(): Promise<string[] | null>;
   listConversations(input?: ConversationListInput): Promise<ConversationListResult>;
   conversationHistoryStatus(): Promise<import("./conversationSearch").HistorySearchStatus>;
   configureConversationHistory(config: import("./conversationSearch").HistorySearchConfig, clearRemoved?: boolean): Promise<import("./conversationSearch").HistorySearchStatus>;

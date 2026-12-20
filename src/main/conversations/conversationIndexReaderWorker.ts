@@ -17,6 +17,7 @@ interface ConversationIndexSearchInput extends ConversationSearchInput {
 }
 
 type WorkerRequest =
+  | { type: "skillCalls"; sources: string[] }
   | {
       type: "list";
       input: ConversationIndexListInput;
@@ -351,9 +352,33 @@ const read = (id, input) => {
     };
 };
 
+// Only structured Skill invocations count. Mentions and tool output are not calls.
+const skillCalls = sources => {
+  if (!sources.length) return null;
+  const since = new Date(Date.now() - 90 * 86400000).toISOString();
+  const found = new Set();
+  const deadline = Date.now() + 4000;
+  const rows = database.prepare("SELECT tool_text FROM conversations WHERE history_source IN (" +
+    placeholders(sources) + ") AND updated_at >= ? AND tool_text <> ''");
+  for (const row of rows.iterate(...sources, since)) {
+    if (Date.now() > deadline || row.tool_text.length > 16000000) return null;
+    for (const line of row.tool_text.split("\n")) {
+      if (!/skill/i.test(line)) continue;
+      try {
+        const call = JSON.parse(line);
+        const name = call.type === "tool_use" && call.name === "Skill" ? call.input?.skill :
+          call.type === "tool" && call.tool === "skill" ? call.state?.input?.name :
+          call.type === "function_call" && call.name === "Skill" ? JSON.parse(call.arguments).skill : undefined;
+        if (typeof name === "string" && name && name.length <= 256) found.add(name);
+      } catch { /* A malformed block cannot establish a call. */ }
+    }
+  }
+  return found.size ? [...found] : null;
+};
+
 parentPort.on("message", (request) => {
   try {
-    const value = request.type === "list"
+    const value = request.type === "skillCalls" ? skillCalls(request.sources) : request.type === "list"
       ? list(request.input)
       : request.type === "search"
         ? search(request.input)
@@ -376,6 +401,7 @@ interface PendingRequest {
 }
 
 export interface ConversationIndexReader {
+  skillCalls(sources: string[]): Promise<string[] | null>;
   list(input: ConversationIndexListInput): Promise<ConversationListResult>;
   search(input: ConversationIndexSearchInput): Promise<ConversationSummary[]>;
   read(id: string, input: ConversationReadInput): Promise<ConversationDetail>;
@@ -447,6 +473,7 @@ export const createConversationIndexReader = (
   };
 
   return {
+    skillCalls: sources => request<string[] | null>({ type: "skillCalls", sources }),
     list: (input) => request<ConversationListResult>({ type: "list", input }),
     search: (input) => request<ConversationSummary[]>({ type: "search", input }),
     read: (id, input) => request<ConversationDetail>({

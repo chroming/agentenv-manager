@@ -63,6 +63,7 @@ export interface ConversationIndexStore {
   upsert(detail: ConversationDetail, candidate: AgentConversationCandidate): void;
   removeMissing(agentId: string, observedIds: Set<string>): number;
   list(input?: ConversationIndexListInput): Promise<ConversationListResult>;
+  skillCalls(sources: string[]): Promise<string[] | null>;
   search(input: ConversationIndexSearchInput): Promise<ConversationSummary[]>;
   read(id: string, input?: ConversationReadInput): Promise<ConversationDetail>;
   record(id: string): IndexedConversationRecord;
@@ -521,6 +522,7 @@ export const createConversationIndexStore = async (
       }
       return stale.length;
     },
+    skillCalls: reader.skillCalls,
     list: (input = {}) => reader.list(input),
     search: (input) => reader.search(input),
     read: (id, input = {}) => reader.read(id, input),

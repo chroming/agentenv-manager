@@ -94,6 +94,7 @@ import { QuickOpen } from "./components/QuickOpen";
 import { ProfileList } from "./components/ProfileList";
 import { ResourceIcon } from "./components/ResourceIconPicker";
 import { DeploymentDialog, type DeploymentView } from "./components/DeploymentDialog";
+import { BatchApplyDialog } from "./components/BatchApplyDialog";
 import { ProfileActionsMenu } from "./components/ProfileActionsMenu";
 import { ProfileAnalysisDialog } from "./components/ProfileAnalysisDialog";
 import { useAIPreferences } from "./hooks/useAIPreferences";
@@ -373,6 +374,7 @@ const AppContent = ({
   const profileActionsButtonRef = useRef<HTMLButtonElement>(null);
   const profileActionsMenuRef = useRef<HTMLDivElement>(null);
   const aiPreferences = useAIPreferences();
+  const [batchApply, setBatchApply] = useState(false);
   const [deployment, setDeployment] = useState<DeploymentView>();
   const [profileAnalysis, setProfileAnalysis] = useState<{ profileId: string; targetId: string; profileName: string; targetName: string }>();
   const profileSearchInputRef = useRef<HTMLInputElement>(null);
@@ -668,7 +670,9 @@ const AppContent = ({
       for (const profile of profileDetails) {
         const target = supportedTargetItems.find((item) => item.id === profile.manifest.preferredTargetId) ?? supportedTargetItems[0];
         versions[profile.id] = collectLibraryResourceVersions(profile, skillItems, target?.id);
-        for (const ref of profile.resources.skills) (usage[ref.libraryId] ??= []).push(profile.manifest.name);
+        const ids = new Set(profile.resources.skills.map(ref => ref.libraryId));
+        for (const group of profile.resources.skillGroups ?? []) for (const id of group.memberIds) ids.add(id);
+        for (const id of ids) (usage[id] ??= []).push(profile.manifest.name);
       }
       setSkillUsage(usage);
       setProfileLibraryVersions(versions);
@@ -1623,7 +1627,7 @@ const AppContent = ({
     restoreAllAgentSuggestions, setAgentEnabled, setDiscoveredTargets, setTargetCommandOverride,
     suppressAgentSuggestion
   } = useAgentDiscovery({
-    appModalOpen,
+    appModalOpen: appModalOpen || batchApply,
     isLoading,
     settings: skillSettings,
     supportedTargets,
@@ -3522,6 +3526,7 @@ const AppContent = ({
         </IconButton>
         {isProfileActionsOpen ? (
           <ProfileActionsMenu
+            onBatchApply={profileTargets.length > 1 ? () => { setIsProfileActionsOpen(false); setBatchApply(true); } : undefined}
             onDeployments={selectedProfileDeployment?.items.length ? showDeployments : undefined}
             disabled={busy}
             onEdit={() => { setIsProfileActionsOpen(false); openEditProfileDialog(); }}
@@ -3609,7 +3614,13 @@ const AppContent = ({
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
       />
-      {deployment && <DeploymentDialog view={deployment} states={targetStates} targets={profileTargets}
+      {batchApply && draftProfile && <BatchApplyDialog profile={draftProfile} targets={profileTargets} states={targetStates}
+        onClose={() => setBatchApply(false)} onChanged={() => {
+          clearProfilePreview();
+          setRollbackPreview(undefined);
+          refreshAfterMutation(() => Promise.all([refreshProfiles(), remote.refresh(false)]));
+        }} />}
+      {deployment && <DeploymentDialog onLocalSkills={() => { setDeployment(undefined); void openSkillDiscoveries(); }} view={deployment} states={targetStates} targets={profileTargets}
         checking={environmentScanStatus === "checking" || skillInventoryRefreshing}
         inventory={skillInventory} scanReady={environmentScanStatus === "ready" && !skillInventoryRefreshing && !skillInventoryIssues.some((issue) => issue.severity === "error")}
         snapshots={nativeInstructionSnapshots} instructionIssues={nativeInstructionIssues}
@@ -3683,7 +3694,10 @@ const AppContent = ({
                 />
               }
             />
-            <SkillLibraryPanel
+            <SkillLibraryPanel targets={profileTargets} onBatchChanged={() => {
+              refreshLibraryAfterMutation();
+              if (selectedProfileId && !isProfileDirty && !isProfileSaving) void loadSelectedProfile(selectedProfileId);
+            }}
               states={targetStates} projects={projects}
               onInspectAgent={(id) => {
                 const target = profileTargets.find((item) => item.id === id);

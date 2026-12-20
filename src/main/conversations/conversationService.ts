@@ -80,6 +80,7 @@ export interface ConversationService {
   previewDelete(id: string): Promise<ConversationDeletePreview>;
   delete(previewId: string): Promise<{ backupId: string }>;
   restoreDeleted(backupId: string): Promise<void>;
+  recentSkillCalls(): Promise<string[] | null>;
   historyStatus(): Promise<HistorySearchStatus>;
   configureHistory(config: HistorySearchConfig, clearRemoved?: boolean): Promise<HistorySearchStatus>;
   list(input?: ConversationListInput): Promise<ConversationListResult>;
@@ -391,6 +392,13 @@ export const createConversationService = async (options: {
       await history.mutate(() => deletion.restore(id));
       // Restoration does not opt the user into scanning disabled or paused sources.
       void history.refresh().catch((error) => console.warn("Conversation restored; search refresh deferred:", error));
+    },
+    recentSkillCalls: async () => {
+      const sources = history.allowedIds();
+      if (!sources.length) return null;
+      const calls = await index.skillCalls(sources);
+      const current = history.allowedIds();
+      return current.length === sources.length && sources.every(id => current.includes(id)) ? calls : null;
     },
     historyStatus: history.status,
     configureHistory: history.configure,
