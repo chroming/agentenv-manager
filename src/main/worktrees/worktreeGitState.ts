@@ -89,6 +89,14 @@ export const readIntegration = async (runner: GitCommandRunner, cwd: string, sel
   return { ref, head, explicit: Boolean(selected), choices };
 };
 
+// Match both branch and object ID: a ref may have moved since worktree list.
+export const mergedBranches = async (runner: GitCommandRunner, common: string, target: string, signal: AbortSignal) => {
+  const { stdout } = await read(runner, common, [
+    "for-each-ref", "--merged=" + target, "--format=%(objectname)%00%(refname)", "refs/heads"
+  ], signal);
+  return new Set(stdout.split("\n"));
+};
+
 export const withIntegrationEvidence = async (runner: GitCommandRunner, cwd: string, integration: WorktreeIntegration, head?: string, signal?: AbortSignal): Promise<WorktreeIntegration> => {
   if (!integration.head || !head) return integration;
   try {

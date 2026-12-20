@@ -373,9 +373,13 @@ safety/settings state without requiring a whole-inventory refresh. Old eligibili
 fingerprints and keep markers never authorize removal. Stale results remain usable
 during background refresh; starting a foreground action supersedes that renderer's
 pending refresh and its late response cannot overwrite the action. Background
-refresh can reuse discovered repositories for thirty minutes when roots are unchanged,
-but rereads Git worktree registrations and safety state. Display-only size measurements
-can be reused for fifteen minutes; explicit Refresh performs full discovery and measurement.
+refresh can reuse the persisted repository index for thirty minutes from the last full
+discovery, only after checking scan roots and repository anchors. Git registrations,
+index flags, locks and local changes are always rechecked. Inventory summarizes
+untracked directories; opening details requests the individual paths. A failed batch
+ancestry read falls back to individual Git checks. Display-only size measurements
+can be reused for fifteen minutes for unchanged clean checkouts. Failed measurements
+are not reused. Explicit Refresh performs full discovery and measurement.
 Registration and safety inspection complete independently of directory measurements.
 The inventory returns actionable rows before statistics finish; a bounded two-worker
 read-only queue enriches size/date fields afterward. Pending metrics do not disable
@@ -384,6 +388,8 @@ one repository-level indicator replace false zero/unavailable values during meas
 Metric updates preserve selection and row safety state, carry a monotonic revision for
 the same scan, and cannot be overwritten by an earlier IPC reply. They never extend
 the Git freshness TTL. Size failures leave the tree usable and the measurement unknown.
+Logical size counts paths. Where available, allocated file blocks count a hard-linked
+inode once per checkout. Neither number guarantees reclaimable disk space.
 Metric publication is coalesced to at most once per 100ms except final completion.
 New scans and mutations cancel obsolete enrichment without joining its filesystem
 walk; cancelled results cannot repopulate the cache or revive removed rows. Cache
@@ -403,6 +409,13 @@ explicit user choice may attach recent titles to a manual AI request. No cleanup
 or measurement operation sends any model request. Temporary exclusions expire
 on the next scan after their deadline. Only successful removals from a complete
 inventory establish a device-local baseline for newly discovered paths.
+
+Worktree discovery streams verified directory identities, then status updates.
+Partial rows are for display and manual review only; they never become automatic
+cleanup candidates while unchecked. Keep current rows and manual selection stable
+during refresh. Only a completed scan replaces the inventory cache. Background
+refresh can reuse matching commit ancestry, but must reread local changes, locks
+and registrations. Cleanup always validates the selected directory independently.
 
 Generated-folder review is opt-in and independent of whole-tree removal.
 Only recognized generated directories with tool-specific evidence, Git ignore

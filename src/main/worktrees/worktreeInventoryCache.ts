@@ -5,6 +5,7 @@ import { writeAtomic } from "../fileUtils";
 
 const strings = z.array(z.string());
 const inventorySchema = z.object({
+  discovery: z.object({ at: z.number(), roots: strings, anchors: z.array(z.tuple([z.string(), z.string()])) }).optional(),
   scanRoots: strings, configuredRoots: strings, builtinRoots: strings,
   workspaceAliases: z.record(z.string(), z.string()).optional(),
   issues: strings, incomplete: z.boolean(), scannedAt: z.string().datetime(),
@@ -16,7 +17,7 @@ const inventorySchema = z.object({
     exists: z.boolean(), pathAvailability: z.literal("unknown").optional(), state: z.enum(["candidate", "review", "kept", "unavailable"]),
     reasons: strings, changes: strings, ignored: strings, submodules: z.boolean(),
     reasonDetails: z.array(z.object({ message: z.string(), values: z.record(z.string(), z.union([z.string(), z.number()])).optional(), detail: z.string().optional() })).optional(),
-    sizeBytes: z.number().nonnegative().optional(), modifiedAt: z.string().optional(),
+    sizeBytes: z.number().nonnegative().optional(), allocatedBytes: z.number().nonnegative().optional(), modifiedAt: z.string().optional(),
     sourceAt: z.string().optional(), workspaceSaved: z.boolean().optional(),
     measurementPending: z.boolean().optional(),
     keptReason: z.string().optional(), repositoryKeptReason: z.string().optional(), cleanupReviewAvailable: z.boolean(),

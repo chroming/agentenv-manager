@@ -23,6 +23,8 @@ export const registerWorktreeIpc = (
     }
   });
   diagnosticHandle("worktrees:repository-links", () => service.repositoryLinks());
+  diagnosticHandle("worktrees:changed-paths", (_event, common, path) =>
+    service.changedPaths(z.string().parse(common), z.string().parse(path)));
   diagnosticHandle("worktrees:commit-time", (_event, common, path, head) =>
     service.commitTime(String(common), String(path), String(head)));
   const inspections = new Map<string, AbortController>();

@@ -30,11 +30,13 @@ export interface WorktreeEntry {
   changes: string[];
   ignored: string[];
   submodules: boolean;
+  allocatedBytes?: number;
   sizeBytes?: number;
   modifiedAt?: string;
   sourceAt?: string;
   conversationAt?: string;
   workspaceSaved?: boolean;
+  inspectionPending?: boolean;
   measurementPending?: boolean;
   keptReason?: string;
   repositoryKeptReason?: string;
@@ -50,7 +52,7 @@ export const canSelectWorktreeForCleanup = (entry: WorktreeEntry): boolean =>
   (entry.exists || entry.pathAvailability === "unknown") && !entry.main && !entry.keptReason && !entry.repositoryKeptReason;
 
 export const isAutomaticCleanupCandidate = (entry: WorktreeEntry): boolean =>
-  canSelectWorktreeForCleanup(entry) &&
+  !entry.inspectionPending && canSelectWorktreeForCleanup(entry) &&
   entry.exists && entry.pathAvailability !== "unknown" &&
   entry.state === "candidate" && entry.cleanupReviewAvailable &&
   !entry.locked && !entry.prunable && !entry.submodules && Boolean(entry.head) &&
@@ -69,6 +71,9 @@ export interface WorktreeArtifact {
 }
 
 export interface WorktreeInventory {
+  /** Transient upserts only. Never written to the inventory cache. */
+  scanDelta?: boolean;
+  discovery?: { at: number; roots: string[]; anchors: [string, string][] };
   measuring?: boolean;
   measurementRevision?: number;
   scanRoots: string[];

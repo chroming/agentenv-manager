@@ -48,5 +48,6 @@ it("treats failed statistics as unavailable, not a failed Git inventory or a zer
   expect(result).toMatchObject({ incomplete: false, measuring: false });
   expect(result.entries[0]).toMatchObject({ state: "candidate", cleanupReviewAvailable: true, measurementPending: false });
   expect(result.entries[0].sizeBytes).toBeUndefined();
+  expect(queue.prepare(inventory, true).entries[0].measurementPending).toBe(true);
   queue.cancel(); await queue.drain();
 });

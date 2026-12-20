@@ -5650,6 +5650,7 @@ Object.assign(zhTW, {
 Object.assign(zhCN, {
   "Worktrees": "工作树", "Worktree recovery": "工作树恢复", "Working directories found in your local scan locations": "本机扫描位置中发现的工作目录",
   "Last commit": "最近提交",
+  "Allocated: {{size}}. Shared blocks may not be freed.": "已分配：{{size}}。共享存储块不一定会释放。",
   "Manual selection": "需手选",
   "Outside current filter: {{count}}": "其中 {{count}} 项不在当前筛选结果中",
   "Selected folders": "已选目录",
@@ -5833,6 +5834,7 @@ Object.assign(zhCN, {
 Object.assign(zhTW, {
   "Worktrees": "工作樹", "Worktree recovery": "工作樹復原", "Working directories found in your local scan locations": "本機掃描位置中找到的工作目錄",
   "Last commit": "最近提交",
+  "Allocated: {{size}}. Shared blocks may not be freed.": "已分配：{{size}}。共享儲存區塊不一定會釋放。",
   "Manual selection": "需手選",
   "Outside current filter: {{count}}": "其中 {{count}} 項不在目前篩選結果中",
   "Selected folders": "已選目錄",

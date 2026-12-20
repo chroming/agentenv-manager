@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -119,6 +119,26 @@ it("reports the newest local file mtime, including ignored files but excluding G
   const empty = await mkdtemp(join(tmpdir(), "aem-worktree-no-file-time-"));
   roots.push(empty);
   expect(await measureWorktreeTree(empty)).toEqual({ sizeBytes: 0, modifiedAt: undefined });
+});
+
+it("counts allocated blocks once per hard link and keeps source time separate from build output", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aem-worktree-blocks-"));
+  roots.push(root);
+  const src = join(root, "src.txt");
+  const out = join(root, "node_modules", "new.js");
+  await mkdir(join(root, "node_modules"));
+  await writeFile(src, "source");
+  await link(src, join(root, "alias"));
+  await writeFile(out, "new");
+  const before = new Date("2025-05-01T00:00:00Z");
+  const after = new Date("2025-06-01T00:00:00Z");
+  await utimes(src, before, before);
+  await utimes(out, after, after);
+  const result = await measureWorktreeTree(root);
+  expect(result).toMatchObject({ sizeBytes: 15, sourceAt: before.toISOString(), modifiedAt: after.toISOString() });
+  if (process.platform !== "win32") {
+    expect(result?.allocatedBytes).toBe(((await lstat(src)).blocks + (await lstat(out)).blocks) * 512);
+  }
 });
 
 // Original streaming format is the persisted recovery fingerprint contract.

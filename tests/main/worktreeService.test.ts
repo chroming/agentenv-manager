@@ -653,6 +653,70 @@ describe("worktree inventory and cleanup", () => {
     expect((await service.inventory()).entries.find((item) => item.path === linked)?.state).toBe("candidate");
   });
 
+  it("publishes selectable identities and checked peers before a slow status finishes without persisting partial results", async () => {
+    const { root, repo, linked, runner, service } = await fixture();
+    const extra = join(root, "second");
+    await run("git", ["-C", repo, "worktree", "add", "-b", "second", extra]);
+    const runGit = runner.run.bind(runner);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(runner, "run").mockImplementation(async (args, options) => {
+      if (args.includes("status") && options?.cwd === linked) await gate;
+      return runGit(args, options);
+    });
+    const seen = new Map<string, boolean>();
+    service.onInventoryChanged(value => {
+      if (value.scanDelta) for (const row of value.entries) seen.set(row.path, Boolean(row.inspectionPending));
+    });
+    const scan = service.inventory();
+    try {
+      await vi.waitFor(() => {
+        expect(seen.get(linked)).toBe(true);
+        expect(seen.get(extra)).toBe(false);
+      }, { timeout: 5000 });
+      expect((await service.cachedInventory()).inventory).toBeUndefined();
+      const common = await realpath(join(repo, ".git"));
+      await expect(service.preview(common, extra, true, "trash")).resolves.toMatchObject({ entry: { path: extra } });
+    } finally { release(); }
+    const result = await scan;
+    expect(result.entries.some(row => row.inspectionPending)).toBe(false);
+    expect(result.entries.filter(row => row.path === linked)).toHaveLength(1);
+    const measured = (await measuredInventory(service)).entries.find(row => row.path === linked)!;
+    expect(measured.sizeBytes).toBeDefined();
+    const preview = await service.preview(measured.commonDir, linked, true, "trash");
+    expect(preview.entry.sizeBytes).toBe(measured.sizeBytes);
+    await service.remove(preview);
+    await expect(service.preview(measured.commonDir, extra, true, "trash")).resolves.toMatchObject({ entry: { path: extra } });
+  });
+
+  it("summarizes untracked directories and expands files on demand, with an ancestry fallback", async () => {
+    const { service, runner, linked } = await fixture();
+    await mkdir(join(linked, "notes"));
+    await writeFile(join(linked, "notes", "private.txt"), "not read");
+    const git = runner.run.bind(runner);
+    const calls = vi.spyOn(runner, "run").mockImplementation(async (args, options) => {
+      if (args.some(arg => arg.startsWith("--merged="))) throw new Error("batch unavailable");
+      return git(args, options);
+    });
+    const row = (await service.inventory()).entries.find(row => row.path === linked)!;
+    expect(row.changes).toEqual(["?? notes/"]);
+    expect(row.integration?.merged).toBe(true);
+    expect(calls.mock.calls.some(([args]) => args.includes("--untracked-files=all"))).toBe(false);
+    expect(await service.changedPaths(row.commonDir, row.path)).toEqual(["?? notes/private.txt"]);
+  });
+
+  it("reuses unchanged ancestry only on background scans and still detects local edits", async () => {
+    const { linked, runner, service } = await fixture();
+    await service.inventory();
+    await writeFile(join(linked, "README.md"), "edited in place");
+    const calls = vi.spyOn(runner, "run");
+    const refreshed = await service.inventory("background");
+    expect(refreshed.entries.find(row => row.path === linked)?.changes.length).toBeTruthy();
+    expect(calls.mock.calls.some(([args]) => args.includes("merge-base") || args.some(arg => arg.startsWith("--merged=")))).toBe(false);
+    await service.inventory();
+    expect(calls.mock.calls.filter(([args]) => args.some(arg => arg.startsWith("--merged=")))).toHaveLength(1);
+  });
+
   it("refreshes known registrations without repeating discovery or size measurement", async () => {
     const { root, repo, service } = await fixture();
     const measure = vi.spyOn(snapshot, "measureWorktreeTree");
@@ -685,6 +749,25 @@ describe("worktree inventory and cleanup", () => {
     await service.setKeep(entry.commonDir, linked, "Keep");
     expect(await service.cachedInventory()).toMatchObject({ fresh: false });
     expect((await service.inventory("background")).entries.find((item) => item.path === linked)?.state).toBe("kept");
+  });
+
+  it("validates persisted repository anchors and reads live changes after restart", async () => {
+    const { root, linked, runner, service } = await fixture();
+    await service.inventory();
+    await measuredInventory(service);
+    const restarted = createWorktreeService({ appDataRoot: join(root, "data"), homeDir: join(root, "home"),
+      projectStore: { listLocalRootPaths: async () => [] } as unknown as ProjectStore,
+      resolveRunner: async () => runner });
+    await writeFile(join(linked, "README.md"), "changed while closed");
+    const calls = vi.spyOn(runner, "run");
+    const rows = (await restarted.inventory("background")).entries;
+    expect(rows.find(row => row.path === linked)?.changes).toContain(" M README.md");
+    expect(calls.mock.calls.some(([args]) => args.includes("--git-common-dir"))).toBe(false);
+    expect(calls.mock.calls.some(([args]) => args.includes("worktree") && args.includes("list"))).toBe(true);
+    const other = join(root, "new-repo");
+    await run("git", ["init", "-b", "main", other]);
+    await restarted.inventory("background");
+    expect(calls.mock.calls.some(([args]) => args.includes("--git-common-dir"))).toBe(true);
   });
 
   it("revalidates cached rows on demand after restart instead of trusting old cleanup state", async () => {

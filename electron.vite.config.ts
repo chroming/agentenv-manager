@@ -38,10 +38,11 @@ export const createElectronViteConfig = (
         rollupOptions: {
           input: {
             main: resolve(rootDir, "src/main/main.ts"),
+            worktreeMetricsWorker: resolve(rootDir, "src/main/worktrees/worktreeMetricsWorker.mjs"),
             worktreeRemovalWorker: resolve(rootDir, "src/main/worktrees/worktreeRemovalWorker.mjs")
           },
           output: {
-            entryFileNames: (chunk: { name: string }) => chunk.name === "worktreeRemovalWorker" ? "[name].mjs" : "[name].js"
+            entryFileNames: (chunk: { name: string }) => ["worktreeRemovalWorker", "worktreeMetricsWorker"].includes(chunk.name) ? "[name].mjs" : "[name].js"
           }
         }
       }

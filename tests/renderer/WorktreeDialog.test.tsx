@@ -614,6 +614,30 @@ describe("WorktreeDialog", () => {
     expect(api.removeWorktree).not.toHaveBeenCalled();
   });
 
+  it("streams identities without jumping, expanding selection or accepting late progress", async () => {
+    const api = installApi();
+    let publish!: (value: WorktreeInventory) => void;
+    let complete!: (value: WorktreeInventory) => void;
+    Object.assign(api, { onWorktreeInventoryChanged: (listener: typeof publish) => { publish = listener; } });
+    api.inventoryWorktrees.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
+    render(<WorktreeWorkspace />);
+    await waitFor(() => expect(api.inventoryWorktrees).toHaveBeenCalledOnce());
+    const delta = (entries: WorktreeEntry[]) => act(() => publish({ ...inventory, scanDelta: true, entries }));
+    delta([{ ...dirty, inspectionPending: true, changes: [], reasons: [] }]);
+    const row = within(screen.getByText(dirty.path).closest(".ui-resource-row")! as HTMLElement);
+    expect(row.getByText("Checking...")).toBeVisible();
+    fireEvent.click(row.getByRole("checkbox"));
+    delta([clean]);
+    expect(screen.getAllByRole("checkbox", { name: "Select Worktree for review" }).map(el => (el as HTMLInputElement).checked)).toEqual([true, false]);
+    delta([dirty]);
+    expect(row.queryByText("Checking...")).toBeNull();
+    await act(async () => complete(inventory));
+    delta([{ ...clean, path: "/late" }]);
+    expect(screen.queryByText("/late")).toBeNull();
+    expect(row.getByRole("checkbox")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Move to Trash... (1)" })).toBeEnabled();
+  });
+
   it("enriches size without resetting selection or letting a late scan reply overwrite newer metrics", async () => {
     const api = installApi();
     let publish!: (value: WorktreeInventory) => void;

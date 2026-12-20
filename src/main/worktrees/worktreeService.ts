@@ -27,7 +27,7 @@ import { createArtifactReview } from "./worktreeArtifacts";
 import { createWorktreeMeasurements } from "./worktreeMeasurements";
 import {
   ACTIVE_WORKTREE_LOCKS, PAUSED_WORKTREE_MARKERS, assertNoWorktreeWriter, readIntegration, readMainGitState, readRepositoryRefs, readWorktreeGitState,
-  reviewFingerprint, withIntegrationEvidence, readWorktreeGit as readGit
+  reviewFingerprint, mergedBranches, withIntegrationEvidence, readWorktreeGit as readGit
 } from "./worktreeGitState";
 import type { WorktreeIntegration } from "../../shared/worktrees";
 import { assertLinkedGitDirectory, assertRestoreRegistration, backupOperationMetadata, copyRecoveryPathExclusive, operationMetadataHash, operationRecoveryObjects, pinRestoreRegistration, readLinkedRegistrationIdentity, recoveryGitStateHash, worktreeAdminIdentities } from "./worktreeOperationRecovery";
@@ -83,24 +83,41 @@ const pathExists = async (path: string) => lstat(path).then(() => true, (error) 
   throw error;
 });
 
-const hasNestedRepository = async (root: string, signal?: AbortSignal): Promise<boolean> => {
+const readDirectory = async (path: string) => {
+  const children = await readdir(path, { withFileTypes: true });
+  return {
+    git: children.some(child => child.name === ".git"),
+    modules: children.some(child => child.name === ".gitmodules"),
+    folders: children.filter(child => child.isDirectory() && !SKIP_DIRECTORIES.has(child.name)).map(child => join(path, child.name))
+  };
+};
+
+const hasNestedRepository = async (root: string, signal?: AbortSignal, read = readDirectory): Promise<boolean> => {
   const queue = [root];
   let inspected = 0;
   while (queue.length) {
     signal?.throwIfAborted();
-    if (++inspected > MAX_DIRECTORIES) throw new Error("Nested repository check reached its directory limit");
-    const current = queue.shift()!;
-    for (const child of await readdir(current, { withFileTypes: true })) {
-      if (child.name === ".git") {
-        if (current !== root) return true;
-        continue;
-      }
-      if (child.isDirectory() && !SKIP_DIRECTORIES.has(child.name)) {
-        queue.push(join(current, child.name));
-      }
+    const paths = queue.splice(-8);
+    inspected += paths.length;
+    if (inspected > MAX_DIRECTORIES) throw new Error("Nested repository check reached its directory limit");
+    const directories = await Promise.all(paths.map(path => read(path)));
+    for (const [index, directory] of directories.entries()) {
+      if (paths[index] !== root && directory.git) return true;
+      queue.push(...directory.folders);
     }
   }
   return false;
+};
+
+const linkedAdmin = async (path: string, common: string) => {
+  const file = join(path, ".git");
+  const info = await lstat(file);
+  if (!info.isFile() || info.size > 32768) throw new Error("Invalid linked worktree registration");
+  const text = await readFile(file, "utf8");
+  if (!text.startsWith("gitdir: ")) throw new Error("Invalid linked worktree registration");
+  const admin = resolve(path, text.slice(8).trim());
+  await assertLinkedGitDirectory(common, path, admin);
+  return admin;
 };
 
 type GitWorktree = Pick<WorktreeEntry, "path" | "head" | "branch" | "detached" | "locked" | "prunable">;
@@ -165,6 +182,7 @@ export class WorktreeScanCancelledError extends Error {
 export interface WorktreeService {
   dispose(): Promise<void>;
   repositoryLinks(): Promise<Array<{ root: string; paths: string[] }>>;
+  changedPaths(common: string, path: string): Promise<string[] | undefined>;
   commitTime(common: string, path: string, head: string): Promise<string | undefined>;
   inspectArtifacts: ReturnType<typeof createArtifactReview>["preview"];
   trashArtifact: ReturnType<typeof createArtifactReview>["trash"];
@@ -223,6 +241,7 @@ export const createWorktreeService = ({
   }>();
   const discovered = new Set<string>();
   const disposalEntries = new Map<string, WorktreeEntry>();
+  let retainedInventory: WorktreeInventory | undefined;
   const discoveredKey = (commonDir: string, path: string) => `${commonDir}\0${path}`;
   const builtinCandidates = worktreeDiscoveryCandidates(homeDir);
 
@@ -275,7 +294,9 @@ export const createWorktreeService = ({
     signal?: AbortSignal,
     base?: WorktreeIntegration,
     repositoryKeptReason?: string,
-    lightweight = false
+    lightweight = false,
+    identityOnly = false,
+    scan?: { previous?: WorktreeEntry; merged?: Set<string>; read: typeof readDirectory }
   ): Promise<WorktreeEntry> => {
     if (keptReason?.startsWith("until:") && Number(keptReason.slice(6)) <= Date.now()) keptReason = undefined;
     keptReason ??= repositoryKeptReason;
@@ -309,10 +330,12 @@ export const createWorktreeService = ({
     if (registration.locked) addReason(`Git lock: ${registration.locked}`, "Git lock", undefined, registration.locked);
     if (registration.prunable) addReason(`Git registration: ${registration.prunable}`, "Git registration needs review", undefined, registration.prunable);
     if (!exists) addReason("Directory is unavailable");
-    if (exists && !main) {
+    const inspectionPending = identityOnly && exists && !main;
+    if (inspectionPending) addReason("Checking...");
+    if (exists && !main && !identityOnly) {
       try {
         const status = await readGit(runner,
-          ["status", "--porcelain=v1", "-z", "--ignored=matching", lightweight ? "--untracked-files=normal" : "--untracked-files=all"],
+          ["status", "--porcelain=v1", "-z", "--ignored=matching", lightweight || scan ? "--untracked-files=normal" : "--untracked-files=all"],
           { cwd: path, env: { GIT_OPTIONAL_LOCKS: "0" }, timeoutMs: 12_000, maxOutputBytes: 4_000_000, signal }
         );
         for (const record of status.stdout.split("\0").filter(Boolean)) {
@@ -325,20 +348,19 @@ export const createWorktreeService = ({
         }
         if (ignored.length) addReason(`${ignored.length} ignored paths`, "{{count}} ignored paths", { count: ignored.length });
         // Gitlinks protect initialized and missing submodules without launching git-submodule.
-        const modules = await readGit(runner, ["ls-files", "--stage", "-z"], {
-          cwd: path, timeoutMs: 8_000, maxOutputBytes: 4_000_000, signal
+        // -v prefixes each --stage record with its index flag, so both
+        // submodule and hidden-change checks can share a single index walk.
+        const index = await readGit(runner, ["ls-files", "-v", "--stage", "--abbrev=8", "-z"], {
+          cwd: path, timeoutMs: 8_000, maxOutputBytes: 16_000_000, signal
         });
-        submodules = modules.stdout.split("\0").some((record) => record.startsWith("160000 "));
+        const records = index.stdout.split("\0");
+        submodules = records.some(record => /^. 160000 /.test(record));
         if (submodules) addReason("Contains submodules");
-        const flags = await readGit(runner, ["ls-files", "-v", "-z"], {
-          cwd: path, timeoutMs: 8_000, maxOutputBytes: 4_000_000, signal
-        });
-        localContentUncertain = flags.stdout.split("\0").some((record) => /^[a-zS] /.test(record));
+        localContentUncertain = records.some(record => /^[a-zS] /.test(record));
         if (localContentUncertain) addReason("Index flags can hide local changes; recovery backup required");
-        const gitDirResult = await readGit(runner, ["rev-parse", "--git-dir"], {
+        const gitDir = scan ? await linkedAdmin(path, commonDir) : resolve(path, (await readGit(runner, ["rev-parse", "--git-dir"], {
           cwd: path, timeoutMs: 8_000, maxOutputBytes: 32_000, signal
-        });
-        const gitDir = resolve(path, gitDirResult.stdout.trim());
+        })).stdout.trim());
         if ((await Promise.all(ACTIVE_WORKTREE_LOCKS.map((marker) => pathExists(join(gitDir, marker))))).some(Boolean)) {
           addReason("Git operation in progress: active writer lock");
           unsafeLocalState = true;
@@ -348,7 +370,7 @@ export const createWorktreeService = ({
         const reportedNested = lightweight && (await Promise.all([...changes.map((record) => record.slice(3)), ...ignored]
           .filter((name) => name.endsWith("/"))
           .map((name) => pathExists(join(path, name, ".git"))))).some(Boolean);
-        if (reportedNested || !lightweight && await hasNestedRepository(path, signal)) {
+        if (reportedNested || !lightweight && await hasNestedRepository(path, signal, scan?.read)) {
           addReason("Contains a nested repository");
           unsafeLocalState = true;
         }
@@ -361,7 +383,16 @@ export const createWorktreeService = ({
             headNeedsProtection = true;
           }
         }
-        integration = await withIntegrationEvidence(runner, path, base ?? await readIntegration(runner, commonDir), registration.head, signal);
+        // Only background display can reuse an ancestry check. Live previews never
+        // supply a previous row, and all local state above is always read afresh.
+        const previous = scan?.previous;
+        const cached = previous?.integration;
+        integration = base?.head && registration.head && registration.head === previous?.head &&
+          cached?.head === base.head && cached.ref === base.ref && cached.merged !== undefined
+          ? { ...base, merged: cached.merged }
+          : base?.head && registration.head && registration.branch && scan?.merged
+          ? { ...base, merged: scan.merged.has(registration.head + "\0refs/heads/" + registration.branch) }
+          : await withIntegrationEvidence(runner, path, base ?? await readIntegration(runner, commonDir), registration.head, signal);
         if (!integration.head) addReason("Integration target is unavailable; confirm the task is finished");
         else if (integration.ref === `refs/heads/${registration.branch}`) addReason("Integration target is this Worktree's own branch; confirm the task is finished");
         else if (!integration.merged) addReason("Branch work is not confirmed in the integration target; confirm the task is finished");
@@ -373,7 +404,7 @@ export const createWorktreeService = ({
     const state = keptReason || registration.locked ? "kept"
       : main || !exists || registration.prunable || reasons.some((reason) => reason.startsWith("Git check failed") || reason.startsWith("Could not inspect")) ? "unavailable"
       : reasons.length ? "review" : "candidate";
-    const manualReviewAvailable = !main && exists && !registration.locked && !registration.prunable &&
+    const manualReviewAvailable = !identityOnly && !main && exists && !registration.locked && !registration.prunable &&
       !submodules && !unsafeLocalState && Boolean(registration.head) &&
       !reasons.some((reason) => reason.startsWith("Git check failed") || reason.startsWith("Could not inspect"));
     const cleanupReviewAvailable = manualReviewAvailable && !headNeedsProtection && !localContentUncertain &&
@@ -384,6 +415,7 @@ export const createWorktreeService = ({
       branch: registration.branch, main, detached: registration.detached,
       locked: registration.locked, prunable: registration.prunable, exists, pathAvailability,
       state, reasons, reasonDetails, changes, ignored, submodules,
+      ...(inspectionPending ? { inspectionPending: true } : {}),
       keptReason, repositoryKeptReason, cleanupReviewAvailable,
       manualReviewAvailable, headNeedsProtection, integration, pausedOperations, localContentUncertain
     };
@@ -438,7 +470,17 @@ export const createWorktreeService = ({
   const disposal = createWorktreeDisposal({ appDataRoot,
     lookup: async (commonDir, path) => {
       const cachedInventory = (await inventoryCache.read()).inventory;
-      for (const entry of cachedInventory?.entries ?? []) disposalEntries.set(discoveredKey(entry.commonDir, entry.path), entry);
+      // Remember siblings for subsequent previews after a mutation invalidates
+      // the display cache. A newly discovered identity takes precedence.
+      if (cachedInventory && cachedInventory !== retainedInventory) {
+        for (const entry of cachedInventory.entries) {
+          const key = discoveredKey(entry.commonDir, entry.path);
+          if (!disposalEntries.has(key) || retainedInventory?.scannedAt === cachedInventory.scannedAt && cachedInventory !== retainedInventory && !scanPromise) {
+            disposalEntries.set(key, entry);
+          }
+        }
+        retainedInventory = cachedInventory;
+      }
       const cached = disposalEntries.get(discoveredKey(commonDir, path));
       if (!cached || cached.main || isWithin(path, commonDir) || isWithin(path, cached.repositoryPath) ||
         isWithin(path, appDataRoot) || isWithin(path, process.cwd())) throw new Error("This directory is not a removable linked Worktree");
@@ -509,6 +551,16 @@ export const createWorktreeService = ({
     async repositoryLinks() {
       const entries = (await inventoryCache.read()).inventory?.entries ?? [];
       return groupRepositoryLinks(entries, await disposal.removedLinks());
+    },
+    async changedPaths(common, path) {
+      if (!await isKnownCandidate(common, path)) return;
+      const runner = await git();
+      const entries = await readRegistration(runner, common);
+      if (!entries.slice(1).some(row => resolve(row.path) === path)) return;
+      await linkedAdmin(path, common);
+      const { stdout } = await readGit(runner, ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        { cwd: path, timeoutMs: 12_000, maxOutputBytes: 4_000_000 });
+      return stdout.split("\0").filter(Boolean);
     },
     async commitTime(common, path, head) {
       if (!await isKnownCandidate(common, path) || !/^[0-9a-f]{40,64}$/.test(head)) return;
@@ -592,6 +644,9 @@ export const createWorktreeService = ({
       scanController?.abort(new WorktreeScanCancelledError());
       const controller = new AbortController();
       scanController = controller;
+      const active = new Set<Promise<void>>();
+      const discovery = new Set<Promise<void>>();
+      let publishTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         const settings = await readSettings();
         controller.signal.throwIfAborted();
@@ -628,34 +683,181 @@ export const createWorktreeService = ({
         const configuredRoots = await canonicalRoots(settings.scanRoots);
         const scanRoots = await canonicalRoots([...configuredRoots, ...builtinRoots, ...projects]);
         const previous = (await inventoryCache.read()).inventory;
-        const reuseRepositories = mode === "background" && previous && !previous.incomplete &&
-          Date.now() - lastDiscoveryAt < 30 * 60_000 &&
-          JSON.stringify([...scanRoots].sort()) === JSON.stringify([...previous.scanRoots].sort());
         const canonicalDataRoot = await realpath(appDataRoot).catch((error) => {
           if (isMissingFileError(error)) return resolve(appDataRoot);
           throw error;
         });
         controller.signal.throwIfAborted();
+        // Persist discovery hints, not authority. Revalidate each anchor inside
+        // the configured scope; any change falls back to full discovery.
+        const rootStamps = await Promise.all(scanRoots.map(async root => {
+          const info = await lstat(root, { bigint: true }).catch(() => undefined);
+          return JSON.stringify([root, String(info?.dev), String(info?.ino), String(info?.mtimeNs), String(info?.ctimeNs)]);
+        }));
+        const anchors = new Map<string, string>();
+        const index = previous?.discovery;
+        if (mode === "background" && previous && !previous.incomplete && index &&
+            Date.now() >= index.at && Date.now() - index.at < 30 * 60_000 &&
+            JSON.stringify(index.roots) === JSON.stringify(rootStamps)) {
+          for (const [common, anchor] of index.anchors) {
+            controller.signal.throwIfAborted();
+            try {
+              if (!isAbsolute(common) || !scanRoots.some(root => isWithin(root, anchor)) ||
+                  isWithin(canonicalDataRoot, anchor) || await realpath(anchor) !== anchor) break;
+              if (join(anchor, ".git") === common) {
+                if (!(await lstat(common)).isDirectory()) break;
+              } else await linkedAdmin(anchor, common);
+              anchors.set(common, anchor);
+            } catch { break; }
+          }
+        }
+        const reuseRepositories = !!index && anchors.size > 0 && anchors.size === index.anchors.length;
+        if (!reuseRepositories) anchors.clear();
         const entries: WorktreeEntry[] = [];
-        const inspections: Array<{ commonDir: string; registration: GitWorktree; mainPath: string }> = [];
+        const started = new Date().toISOString();
         const found = new Set<string>();
         const visited = new Set<string>();
         const repositories = new Set<string>();
         let count = 0;
-        const runner = await git();
+        const systemGit = await git();
         controller.signal.throwIfAborted();
-        const queues = scanRoots.map((path) => reuseRepositories ? [] as string[] : [path]);
-        if (reuseRepositories) {
-          for (const commonDir of new Set(previous.entries.map((entry) => entry.commonDir))) {
-            controller.signal.throwIfAborted();
+        // Discovery and inspection share the same process budget, even when
+        // running concurrently. User-initiated operations are not queued here.
+        const waiting: Array<() => void> = [];
+        let permits = INSPECTION_CONCURRENCY;
+        const runner: GitCommandRunner = {
+          cancelActive: () => systemGit.cancelActive(),
+          dispose: () => systemGit.dispose(),
+          async run(args, options) {
+            if (permits) permits--;
+            else await new Promise<void>(resume => waiting.push(resume));
             try {
-              const registered = await readRegistration(runner, commonDir, controller.signal);
-              repositories.add(commonDir);
-              for (const registration of registered) if (!trashedPaths.has(resolve(registration.path))) inspections.push({ commonDir, registration, mainPath: registered[0].path });
+              controller.signal.throwIfAborted();
+              return await systemGit.run(args, options);
+            } finally {
+              const resume = waiting.shift();
+              if (resume) resume();
+              else permits++;
+            }
+          }
+        };
+        // Discovery produces verified identities independently of slower Git checks.
+        // Only the final inventory can replace the cache or remove old rows.
+        const prior = new Map(reuseRepositories && previous && lastDiscoveryAt === index?.at ? previous.entries.map(row => [discoveredKey(row.commonDir, row.path), row]) : []);
+        // Share only within this scan. Fresh previews never reuse directory reads.
+        const directories = new Map<string, ReturnType<typeof readDirectory>>();
+        const readOnce = (path: string) => {
+          const priorRead = directories.get(path);
+          if (priorRead) return priorRead;
+          if (directories.size >= MAX_DIRECTORIES) directories.delete(directories.keys().next().value!);
+          const read = readDirectory(path);
+          directories.set(path, read);
+          return read;
+        };
+        const updates = new Map<string, WorktreeEntry>();
+        const publish = () => {
+          publishTimer = undefined;
+          if (controller.signal.aborted || !updates.size) return;
+          notifyInventory({ scanDelta: true, scannedAt: started, entries: [...updates.values()],
+            scanRoots, configuredRoots, builtinRoots, workspaceAliases: { ...workspaceAliases }, issues: [], incomplete: true });
+          updates.clear();
+        };
+        let first = true;
+        const report = (entry: WorktreeEntry) => {
+          controller.signal.throwIfAborted();
+          if (entry.main || !entry.exists && !entry.pathAvailability) return;
+          const key = discoveredKey(entry.commonDir, entry.path);
+          discovered.add(key);
+          disposalEntries.set(key, entry);
+          entry.workspaceSaved = projects.some(folder => isWithin(entry.path, folder));
+          updates.set(key, entry);
+          if (first) { first = false; publish(); }
+          else publishTimer ??= setTimeout(publish, 100);
+        };
+        const pending: Array<() => Promise<void>> = [];
+        let next = 0;
+        const pump = () => {
+          while (!controller.signal.aborted && active.size < INSPECTION_CONCURRENCY && next < pending.length) {
+            const task = pending[next++]().catch(error => {
+              if (!controller.signal.aborted) controller.abort(error);
+            }).finally(() => { active.delete(task); pump(); });
+            active.add(task);
+          }
+        };
+        const registeredRoots = new Map<string, string>();
+        const enqueueRepository = async (commonDir: string, registered: GitWorktree[]) => {
+          repositories.add(commonDir);
+          for (const row of registered.slice(1)) registeredRoots.set(resolve(row.path), commonDir);
+          const indices: number[] = [];
+          const kept = settings.keptRepositories[commonDir];
+          for (const registration of registered) {
+            controller.signal.throwIfAborted();
+            const path = resolve(registration.path);
+            if (trashedPaths.has(path)) continue;
+            const entry = await inspect(runner, commonDir, registration, registered[0].path,
+              settings.kept[keepKey(commonDir, path)], controller.signal, undefined, kept, false, true);
+            const index = entries.push(entry) - 1;
+            found.add(discoveredKey(commonDir, path));
+            report(entry);
+            if (entry.inspectionPending) indices.push(index);
+          }
+          if (!indices.length) return;
+          pending.push(async () => {
+            let base: WorktreeIntegration;
+            try {
+              base = await readIntegration(runner, commonDir, settings.integrationRefs[commonDir], controller.signal);
             } catch (error) {
               controller.signal.throwIfAborted();
               issues.push(repositoryDiscoveryIssue(commonDir, error));
+              base = { explicit: Boolean(settings.integrationRefs[commonDir]), choices: [] };
             }
+            let merged: Set<string> | undefined;
+            if (base.head && indices.some(index => {
+              const row = entries[index];
+              const last = prior.get(discoveredKey(commonDir, row.path));
+              return row.branch && (!last || last.head !== row.head || last.integration?.head !== base.head ||
+                last.integration?.ref !== base.ref || last.integration?.merged === undefined);
+            })) {
+              try { merged = await mergedBranches(runner, commonDir, base.head, controller.signal); }
+              catch { controller.signal.throwIfAborted(); } // Fall back to per-head merge-base.
+            }
+            for (const index of indices) {
+              pending.push(async () => {
+                const row = entries[index];
+                const entry = await inspect(runner, commonDir, row, row.repositoryPath,
+                  row.keptReason, controller.signal, base, kept, false, false, { previous: prior.get(discoveredKey(commonDir, row.path)), merged, read: readOnce });
+                entries[index] = entry;
+                report(entry);
+              });
+            }
+          });
+          pump();
+        };
+        const queues = scanRoots.map((path) => reuseRepositories ? [] as string[] : [path]);
+        // Independent discovery lanes prevent one slow Git registration from
+        // holding up unrelated repositories. Multiple checkouts share one read.
+        const registering = new Map<string, Promise<void>>();
+        const register = (commonDir: string) => {
+          const existing = registering.get(commonDir);
+          if (existing) return existing;
+          const request = readRegistration(runner, commonDir, controller.signal)
+            .then(rows => enqueueRepository(commonDir, rows))
+            .catch(error => {
+              controller.signal.throwIfAborted();
+              issues.push(repositoryDiscoveryIssue(commonDir, error));
+            });
+          registering.set(commonDir, request);
+          return request;
+        };
+        const scheduleDiscovery = async (work: () => Promise<void>) => {
+          if (discovery.size >= 2) await Promise.race(discovery);
+          controller.signal.throwIfAborted();
+          const task = work().catch(error => controller.abort(error)).finally(() => discovery.delete(task));
+          discovery.add(task);
+        };
+        if (reuseRepositories) {
+          for (const commonDir of anchors.keys()) {
+            await scheduleDiscovery(() => register(commonDir));
           }
         }
         for (const [index, root] of (reuseRepositories ? [] : scanRoots).entries()) {
@@ -675,8 +877,9 @@ export const createWorktreeService = ({
         }
         let cursor = 0;
         // Advance each location in turn, preserving breadth-first order within it.
-        while (queues.some((queue) => queue.length)) {
+        while (queues.some(queue => queue.length) || discovery.size) {
           controller.signal.throwIfAborted();
+          if (!queues.some(queue => queue.length)) { await Promise.race(discovery); continue; }
           const queue = queues[cursor++ % queues.length];
           if (!queue.length) continue;
           const current = queue.shift()!;
@@ -688,74 +891,44 @@ export const createWorktreeService = ({
               break;
             }
             visited.add(canonical);
-            const directory = await readdir(canonical, { withFileTypes: true });
-            if (directory.some((entry) => entry.name === ".git")) {
+            const directory = await readOnce(canonical);
+            const descend = () => { for (const child of directory.folders) queue.push(child); };
+            if (!directory.git) { descend(); continue; }
+            await scheduleDiscovery(async () => {
               try {
-                const result = await readGit(runner, ["rev-parse", "--git-common-dir"], {
-                  cwd: canonical, timeoutMs: 8_000, maxOutputBytes: 32_000, signal: controller.signal
-                });
-                const commonDir = await realpath(resolve(canonical, result.stdout.trim()));
-                if (!repositories.has(commonDir)) {
-                  const registered = await readRegistration(runner, commonDir, controller.signal);
-                  repositories.add(commonDir);
-                  for (const registration of registered) {
-                    if (trashedPaths.has(resolve(registration.path))) continue;
-                    controller.signal.throwIfAborted();
-                    inspections.push({ commonDir, registration, mainPath: registered[0].path });
-                  }
+                // A verified backlink lets a sibling reuse the repository
+                // registration. A moved or replaced checkout needs a fresh lookup.
+                let commonDir = registeredRoots.get(canonical);
+                if (commonDir) {
+                  try { await linkedAdmin(canonical, commonDir); }
+                  catch { commonDir = undefined; }
                 }
+                if (!commonDir) {
+                  const result = await readGit(runner, ["rev-parse", "--git-common-dir"], {
+                    cwd: canonical, timeoutMs: 8_000, maxOutputBytes: 32_000, signal: controller.signal
+                  });
+                  commonDir = await realpath(resolve(canonical, result.stdout.trim()));
+                }
+                if (!anchors.has(commonDir) || commonDir === join(canonical, ".git")) anchors.set(commonDir, canonical);
+                await register(commonDir);
+                if (!directory.folders.length && !directory.modules) return;
                 const nested = await repositoryDiscoveryDirectories(runner, canonical, controller.signal);
                 issues.push(...nested.issues);
                 queue.push(...nested.paths);
-                continue;
               } catch (error) {
                 controller.signal.throwIfAborted();
                 issues.push(repositoryDiscoveryIssue(current, error));
+                descend();
               }
-            }
-            for (const child of directory) {
-              if (child.isDirectory() && !SKIP_DIRECTORIES.has(child.name)) {
-                queue.push(join(canonical, child.name));
-              }
-            }
+            });
           } catch (error) {
             controller.signal.throwIfAborted();
             issues.push(`${current}: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
         controller.signal.throwIfAborted();
-        const integrationByRepo = new Map<string, WorktreeIntegration>();
-        const repoQueue = [...repositories];
-        let nextRepository = 0;
-        const targetReads = await Promise.allSettled(Array.from({ length: Math.min(INSPECTION_CONCURRENCY, repoQueue.length) }, async () => {
-          while (nextRepository < repoQueue.length) {
-            controller.signal.throwIfAborted();
-            const commonDir = repoQueue[nextRepository++];
-            try {
-              integrationByRepo.set(commonDir, await readIntegration(runner, commonDir, settings.integrationRefs[commonDir], controller.signal));
-            } catch (error) {
-              controller.signal.throwIfAborted();
-              issues.push(repositoryDiscoveryIssue(commonDir, error));
-              integrationByRepo.set(commonDir, { explicit: Boolean(settings.integrationRefs[commonDir]), choices: [] });
-            }
-          }
-        }));
-        for (const result of targetReads) if (result.status === "rejected") throw result.reason;
-        let nextInspection = 0;
-        const completed = await Promise.allSettled(Array.from(
-          { length: Math.min(INSPECTION_CONCURRENCY, inspections.length) }, async () => {
-            while (nextInspection < inspections.length) {
-              controller.signal.throwIfAborted();
-              const index = nextInspection++;
-              const { commonDir, registration, mainPath } = inspections[index];
-              const entry = await inspect(runner, commonDir, registration, mainPath,
-                settings.kept[keepKey(commonDir, resolve(registration.path))], controller.signal, integrationByRepo.get(commonDir), settings.keptRepositories[commonDir]);
-              entries[index] = entry;
-              found.add(discoveredKey(commonDir, entry.path));
-            }
-          }
-        ));
-        for (const result of completed) if (result.status === "rejected") throw result.reason;
+        await Promise.all(discovery);
+        while (active.size) await Promise.all([...active]);
         controller.signal.throwIfAborted();
         discovered.clear();
         for (const key of found) discovered.add(key);
@@ -780,8 +953,9 @@ export const createWorktreeService = ({
         const presentEntries = entries.filter((entry) => entry.exists || entry.pathAvailability === "unknown");
         const visiblePaths = new Set(presentEntries.map((entry) => entry.path));
         for (const path of measurements.keys()) if (!visiblePaths.has(path)) measurements.delete(path);
-        if (!reuseRepositories) lastDiscoveryAt = Date.now();
+        lastDiscoveryAt = reuseRepositories ? index.at : Date.now();
         return measurementQueue.prepare({
+          discovery: { at: lastDiscoveryAt, roots: rootStamps, anchors: [...anchors] },
           scanRoots, configuredRoots, builtinRoots: [...new Set(builtinRoots)], entries: presentEntries, issues,
           ...(Object.keys(workspaceAliases).length ? { workspaceAliases } : {}),
           incomplete: issues.length > 0,
@@ -791,6 +965,11 @@ export const createWorktreeService = ({
         controller.signal.throwIfAborted();
         throw error;
       } finally {
+        clearTimeout(publishTimer);
+        if (active.size || discovery.size) {
+          controller.abort();
+          await Promise.allSettled([...discovery, ...active]);
+        }
         if (scanController === controller) scanController = undefined;
       }
     },
@@ -1246,6 +1425,9 @@ export const createWorktreeService = ({
       try {
         const result = await scan(mode);
         await inventoryCache.save(result);
+        // From here the canonical inventory also receives late disk measurements.
+        disposalEntries.clear();
+        retainedInventory = undefined;
         if (!disposed) measurementQueue.start(result);
         return result;
       } finally { scanPromise = undefined; }

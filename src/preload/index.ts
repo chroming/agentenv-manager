@@ -105,6 +105,7 @@ const api: AgentEnvApi = {
   addWorktreeScanRoot: (path) => ipcRenderer.invoke("worktrees:add-root", path),
   removeWorktreeScanRoot: (path) => ipcRenderer.invoke("worktrees:remove-root", path),
   worktreeRepositoryLinks: () => ipcRenderer.invoke("worktrees:repository-links"),
+  worktreeChangedPaths: (common, path) => ipcRenderer.invoke("worktrees:changed-paths", common, path),
   worktreeCommitTime: (common, path, head) => ipcRenderer.invoke("worktrees:commit-time", common, path, head),
   inspectWorktreeArtifacts: (commonDir, path, request) => ipcRenderer.invoke("worktrees:artifacts", commonDir, path, request),
   cancelArtifactScan: request => ipcRenderer.invoke("worktrees:cancel-artifacts", request),

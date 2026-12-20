@@ -1,3 +1,4 @@
+import { Worker } from "node:worker_threads";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { cp, lstat, readFile, readdir, readlink } from "node:fs/promises";
@@ -24,34 +25,42 @@ const countedProgress = (step: WorktreeFileProgress["step"], callback?: FileProg
   };
 };
 
-export const measureWorktreeTree = async (
-  root: string,
-  signal?: AbortSignal
-): Promise<{ sizeBytes: number; modifiedAt?: string; sourceAt?: string } | undefined> => {
-  const pending = [{ path: root, generated: false }];
-  let sourceMs = 0;
-  const deadline = Date.now() + 2_000;
-  let inspected = 0;
-  let sizeBytes = 0;
-  let modifiedMs = 0;
-  while (pending.length) {
+type TreeMetrics = { sizeBytes: number; allocatedBytes?: number; modifiedAt?: string; sourceAt?: string };
+
+// Each measurement lane owns one worker for the duration of its queue.
+export function createWorktreeMeter() {
+  let worker: Worker | undefined;
+  const close = () => {
+    void worker?.terminate();
+    worker = undefined;
+  };
+  const measure = (root: string, signal?: AbortSignal) => new Promise<TreeMetrics | undefined>((resolve, reject) => {
     signal?.throwIfAborted();
-    if (++inspected > 30_000 || Date.now() > deadline) return undefined;
-    const { path, generated } = pending.pop()!;
-    const info = await lstat(path);
-    if (info.isDirectory()) {
-      for (const child of await readdir(path)) {
-        if (path === root && child === ".git") continue;
-        pending.push({ path: join(path, child), generated: generated ||
-          /^(?:\.git|node_modules|\.next|\.turbo|\.venv|target|dist|build|coverage|\.cache|__pycache__)$/.test(child) });
-      }
-    } else {
-      sizeBytes += info.size;
-      modifiedMs = Math.max(modifiedMs, info.mtimeMs);
-      if (!generated && info.isFile() && !/(?:\.log|\.tmp|\.DS_Store)$/.test(path)) sourceMs = Math.max(sourceMs, info.mtimeMs);
-    }
-  }
-  return { sizeBytes, sourceAt: sourceMs ? new Date(sourceMs).toISOString() : undefined, modifiedAt: modifiedMs ? new Date(modifiedMs).toISOString() : undefined };
+    const current = worker ??= new Worker(new URL("./worktreeMetricsWorker.mjs", import.meta.url), { execArgv: [] });
+    const finish = (value?: TreeMetrics) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      current.off("message", finish);
+      current.off("exit", stop);
+      current.off("error", stop);
+      if (signal?.aborted) reject(signal.reason);
+      else resolve(value);
+    };
+    const stop = () => { close(); finish(); };
+    const timer = setTimeout(stop, 120_000);
+    signal?.addEventListener("abort", stop, { once: true });
+    current.once("message", finish);
+    current.once("error", stop);
+    current.once("exit", stop);
+    current.postMessage(root);
+  });
+  return { measure, close };
+}
+
+export const measureWorktreeTree = async (root: string, signal?: AbortSignal, lane?: ReturnType<typeof createWorktreeMeter>) => {
+  const meter = lane ?? createWorktreeMeter();
+  try { return await meter.measure(root, signal); }
+  finally { if (!lane) meter.close(); }
 };
 
 export const fingerprintWorktreeTree = async (root: string, options: {
