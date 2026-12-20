@@ -106,15 +106,77 @@ describe("WorktreeDialog", () => {
     expect(screen.queryByText("Remote")).toBeNull();
     expect(screen.queryByText("Similar")).toBeNull();
     expect(inspect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Inspect generated files"));
+    fireEvent.click(screen.getByText("Free up space"));
     const checkbox = await screen.findByRole("checkbox", { name: /\.next/ });
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
+    expect(trash).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash..." }));
     expect(trash).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Move selected folders to system Trash"));
     await waitFor(() => expect(trash).toHaveBeenCalledWith("ticket"));
     expect(api.removeWorktree).not.toHaveBeenCalled();
   });
+  it("reviews ready folders during a scan and continues after one stale folder", async () => {
+    const api = installApi();
+    const trash = vi.fn().mockRejectedValueOnce(new Error("Folder changed")).mockResolvedValue(undefined);
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const rows = ["node_modules", ".next"].map(name => ({
+      token: name, name, kind: "build", recommended: true, sizeBytes: 512, estimatedBytes: 512
+    }));
+    let release!: (rows: never[]) => void;
+    const pending = new Promise<never[]>(resolve => { release = resolve; });
+    Object.assign(api, {
+      inspectWorktreeArtifacts: vi.fn().mockResolvedValueOnce(rows).mockReturnValue(pending),
+      cancelArtifactScan: cancel, trashWorktreeArtifact: trash
+    });
+    render(<WorktreeWorkspace />);
+    await screen.findByText(dirty.path);
+    fireEvent.click(screen.getByRole("button", { name: "Free up space" }));
+    await screen.findByText(/1\/2 ·/);
+    fireEvent.click(screen.getByText("Select recommended"));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash..." }));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(trash).not.toHaveBeenCalled();
+    release([]);
+    fireEvent.click(screen.getByText("Move selected folders to system Trash"));
+    await screen.findByText(/Moved to system Trash: 1\/2/);
+    expect(trash.mock.calls).toEqual([["node_modules"], [".next"]]);
+    expect(screen.getByText(/Folder changed/)).toBeVisible();
+    expect(api.removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it("only recommends eligible generated folders and reviews selections hidden by a filter", async () => {
+    const api = installApi();
+    const remove = vi.fn().mockResolvedValue(1024);
+    api.inventoryWorktrees.mockResolvedValue({ ...inventory, entries: [dirty, { ...clean, keptReason: "keep" }] });
+    const scan = vi.fn(async (_common, path) => [
+      { token: path + "-modules", kind: "dependencies", name: "node_modules", sizeBytes: 300, estimatedBytes: 150, recommended: true },
+      { token: path + "-venv", kind: "dependencies", name: ".venv", sizeBytes: 10, estimatedBytes: 10, recommended: false }
+    ]);
+    Object.assign(api, { inspectWorktreeArtifacts: scan, deleteWorktreeArtifact: remove });
+    render(<WorktreeWorkspace />);
+    await screen.findByText(dirty.path);
+    expect(scan).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Free up space" }));
+    await screen.findByText(/2\/2 ·/);
+    const tree = screen.getByRole("checkbox", { name: "Select recommended: " + dirty.path });
+    fireEvent.click(tree);
+    expect(screen.getByText("Selected folders: 1 · 300 B")).toBeVisible();
+    fireEvent.click(tree);
+    fireEvent.click(screen.getByText("Select recommended"));
+    expect(screen.getByText("Selected folders: 1 · 300 B")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Caches" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently..." }));
+    expect(screen.getByText(dirty.path)).toBeVisible();
+    expect(screen.getByText("node_modules")).toBeVisible();
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(dirty.path + "-modules"));
+    expect(remove).toHaveBeenCalledOnce();
+    expect(api.removeWorktree).not.toHaveBeenCalled();
+  });
+
   it("marks a timed-out item honestly and continues independent selected Worktrees", async () => {
     const api = installApi();
     api.previewWorktreeCleanup.mockImplementation(async (_common, path) => ({ ...preparedPreview(path === clean.path ? clean : dirty), mode: "permanent" }));
@@ -620,7 +682,7 @@ describe("WorktreeDialog", () => {
     render(<WorktreeWorkspace />);
     await screen.findByText(dirty.path);
     fireEvent.click(screen.getByRole("button", { name: "Repository actions" }));
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Ignore repository"]);
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Free up space", "Ignore repository"]);
     fireEvent.keyDown(document, { key: "Escape" });
     selectWorktrees("Select all removable Worktrees", "repository");
     expect(screen.getByRole("button", { name: "Move to Trash... (3)" })).toBeEnabled();

@@ -1,5 +1,7 @@
+import * as fs from "node:fs/promises";
+import { removeReviewed, scanArtifact } from "../../src/main/worktrees/artifactTree.mjs";
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -35,7 +37,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-const fixture = async () => {
+const fixture = async (workspaces: string[] = []) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "agentenv-worktrees-")));
   roots.push(root);
   const repo = join(root, "project");
@@ -53,7 +55,7 @@ const fixture = async () => {
   const service = createWorktreeService({
     appDataRoot: join(root, "data"),
     homeDir: join(root, "home"),
-    projectStore: { listLocalRootPaths: async () => [] } as unknown as ProjectStore,
+    projectStore: { listLocalRootPaths: async () => workspaces } as unknown as ProjectStore,
     resolveRunner: async () => runner
   });
   await service.addScanRoot(root);
@@ -73,6 +75,129 @@ describe("worktree inventory and cleanup", () => {
     await service.setKeep(entry.commonDir, linked, "Kept by user");
     expect((await read())?.keptReason).toBe("Kept by user");
   });
+  it("checks protected descendants independently, never suggests secrets or tracked build files", async () => {
+    const workspaces: string[] = [];
+    const { service, linked } = await fixture(workspaces);
+    await writeFile(join(linked, ".gitignore"), "node_modules/\ntarget/\n.gradle/\n");
+    for (const name of ["app", "secret", "saved", "tracked"]) {
+      const path = join(linked, name);
+      await mkdir(join(path, "node_modules"), { recursive: true });
+      await writeFile(join(path, "package.json"), "{}");
+      await writeFile(join(path, "node_modules", ".modules.yaml"), "fixture");
+    }
+    await writeFile(join(linked, "secret/node_modules/.env.local"), "fixture");
+    await run("git", ["-C", linked, "add", "-f", "tracked/node_modules/.modules.yaml"]);
+    workspaces.push(join(linked, "saved"));
+    await mkdir(join(linked, "rust/target"), { recursive: true });
+    await writeFile(join(linked, "rust/Cargo.toml"), "");
+    await writeFile(join(linked, "rust/target/.rustc_info.json"), "{}");
+    await mkdir(join(linked, "java/target/maven-status"), { recursive: true });
+    await writeFile(join(linked, "java/pom.xml"), "");
+    await mkdir(join(linked, "java/.gradle/buildOutputCleanup"), { recursive: true });
+    await writeFile(join(linked, "java/build.gradle"), "");
+    await writeFile(join(linked, "java/.gradle/buildOutputCleanup/cache.properties"), "");
+    const { commonDir } = (await service.inventory()).entries.find(row => row.path === linked)!;
+    const rows = await service.inspectArtifacts(commonDir, linked);
+    expect(rows.map(row => row.name).sort()).toEqual(["app/node_modules", "java/.gradle", "java/target", "rust/target"]);
+    const move = vi.fn();
+    workspaces.push(join(linked, "app/node_modules"));
+    await expect(service.trashArtifact(rows.find(row => row.name === "app/node_modules")!.token, move)).rejects.toThrow();
+    expect(move).not.toHaveBeenCalled();
+    const abort = new AbortController();
+    abort.abort();
+    await expect(service.inspectArtifacts(commonDir, linked, abort.signal)).rejects.toThrow();
+  });
+
+  it("batches Git proofs for monorepos and excludes false markers and staged removals", async () => {
+    const { linked, runner, service } = await fixture();
+    await writeFile(join(linked, ".gitignore"), "node_modules/\n");
+    for (let i = 0; i < 60; i++) {
+      const app = join(linked, "pkg-" + i);
+      const dir = join(app, "node_modules");
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(app, "package.json"), "{}");
+      if (i === 0) await mkdir(join(dir, ".modules.yaml"));
+      else await writeFile(join(dir, ".modules.yaml"), "fixture");
+    }
+    const tracked = "pkg-1/node_modules/.modules.yaml";
+    await run("git", ["-C", linked, "add", "-f", tracked]);
+    await run("git", ["-C", linked, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-m", "tracked"]);
+    await run("git", ["-C", linked, "rm", "--cached", tracked]);
+    const { commonDir } = (await service.inventory()).entries.find(row => row.path === linked)!;
+    const calls = vi.spyOn(runner, "run");
+    const rows = await service.inspectArtifacts(commonDir, linked);
+    expect(rows).toHaveLength(58);
+    expect(rows.some(row => /^pkg-[01]\//.test(row.name))).toBe(false);
+    expect(calls.mock.calls.filter(([args]) => args.includes("ls-tree")).length).toBeLessThan(18);
+  });
+
+  it("does not recursively erase a new file created during permanent cleanup", async () => {
+    const path = await realpath(await mkdtemp(join(tmpdir(), "agentenv-artifacts-")));
+    roots.push(path);
+    await writeFile(join(path, "generated"), "artifact");
+    const info = await scanArtifact(fs, path, (await lstat(path, { bigint: true })).dev);
+    const incoming = join(path, "unexpected.txt");
+    const racingFs = { ...fs, unlink: async (file: Parameters<typeof fs.unlink>[0]) => {
+      await writeFile(incoming, "preserve");
+      await fs.unlink(file);
+    } };
+    await expect(removeReviewed(racingFs, { path, inode: info!.inode, device: info!.device,
+      artifactDigest: info!.digest })).rejects.toThrow();
+    expect(await readFile(incoming, "utf8")).toBe("preserve");
+  });
+
+  it("never unlinks a shared dependency outside the folder", async () => {
+    const { linked, service, root } = await fixture();
+    const modules = join(linked, "node_modules");
+    await mkdir(modules);
+    await writeFile(join(linked, "package.json"), "{}");
+    await writeFile(join(linked, ".gitignore"), "node_modules/\n");
+    await writeFile(join(modules, ".package-lock.json"), "{}");
+    const shared = join(root, "shared");
+    await writeFile(shared, "external");
+    await link(shared, join(modules, "link1"));
+    await link(shared, join(modules, "link2"));
+    const { commonDir } = (await service.inventory()).entries.find(row => row.path === linked)!;
+    const [row] = await service.inspectArtifacts(commonDir, linked);
+    await service.trashArtifact(row.token, vi.fn(), true);
+    expect(await readFile(shared, "utf8")).toBe("external");
+    expect((await lstat(shared)).nlink).toBe(1);
+  });
+
+  it("cleans nested dependencies in a kept dirty checkout without following links or removing source", async () => {
+    const { linked, service, root } = await fixture();
+    const app = join(linked, "apps", "client");
+    const modules = join(app, "node_modules");
+    await mkdir(modules, { recursive: true });
+    await writeFile(join(app, "package.json"), "{}");
+    await writeFile(join(linked, ".gitignore"), "node_modules/\n.venv/\ndist/\n__pycache__/\n");
+    await writeFile(join(linked, "README.md"), "uncommitted");
+    await writeFile(join(modules, ".modules.yaml"), "fixture");
+    await mkdir(join(modules, "pkg"));
+    await writeFile(join(modules, "pkg/dep.js"), "code");
+    await mkdir(join(app, ".venv"));
+    await writeFile(join(app, ".venv", "pyvenv.cfg"), "home = fixture");
+    await mkdir(join(app, "dist"));
+    await writeFile(join(app, "dist", "notes"), "experiment");
+    await mkdir(join(app, "__pycache__"));
+    await writeFile(join(app, "__pycache__", "test.pyc"), "cache");
+    if (process.platform !== "win32") {
+      await symlink(root, join(modules, "linked"));
+      await symlink(modules, join(linked, "node_modules"));
+    }
+    const { commonDir } = (await service.inventory()).entries.find(row => row.path === linked)!;
+    await service.setKeep(commonDir, linked, "Keep");
+    const rows = await service.inspectArtifacts(commonDir, linked);
+    expect(rows.map(row => row.name).sort()).toEqual(["apps/client/.venv", "apps/client/__pycache__", "apps/client/node_modules"]);
+    expect(rows.find(row => row.name.endsWith(".venv"))?.recommended).toBe(false);
+    const token = rows.find(row => row.kind === "dependencies" && row.recommended)!.token;
+    await service.trashArtifact(token, async () => { throw new Error("unexpected trash"); }, true);
+    await expect(lstat(modules)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(linked, "README.md"), "utf8")).toBe("uncommitted");
+    expect(await readFile(join(app, "dist", "notes"), "utf8")).toBe("experiment");
+    expect((await run("git", ["-C", linked, "worktree", "list"])).stdout).toContain("feature");
+  });
+
   it("offers only ignored generated folders and binds system Trash to the inspected tree", async () => {
     const { linked, service } = await fixture();
     const modules = join(linked, "node_modules");
@@ -88,6 +213,12 @@ describe("worktree inventory and cleanup", () => {
     await writeFile(join(modules, "user.txt"), "edit");
     await expect(service.trashArtifact(first.token, move)).rejects.toThrow();
     expect(move).not.toHaveBeenCalled();
+    const [manual] = await service.inspectArtifacts(commonDir, linked);
+    expect(manual.recommended).toBe(false);
+    await writeFile(join(modules, "user.txt"), "modified after review");
+    await expect(service.trashArtifact(manual.token, move, true)).rejects.toThrow(/changed/);
+    expect(await readFile(join(modules, "user.txt"), "utf8")).toBe("modified after review");
+    expect(await readFile(join(modules, ".package-lock.json"), "utf8")).toBe("{}");
     await mkdir(join(modules, ".git"));
     expect(await service.inspectArtifacts(commonDir, linked)).toEqual([]);
     await rm(join(modules, ".git"), { recursive: true });

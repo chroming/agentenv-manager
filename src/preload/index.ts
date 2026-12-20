@@ -106,7 +106,14 @@ const api: AgentEnvApi = {
   removeWorktreeScanRoot: (path) => ipcRenderer.invoke("worktrees:remove-root", path),
   worktreeRepositoryLinks: () => ipcRenderer.invoke("worktrees:repository-links"),
   worktreeCommitTime: (common, path, head) => ipcRenderer.invoke("worktrees:commit-time", common, path, head),
-  inspectWorktreeArtifacts: (commonDir, path) => ipcRenderer.invoke("worktrees:artifacts", commonDir, path),
+  inspectWorktreeArtifacts: (commonDir, path, request) => ipcRenderer.invoke("worktrees:artifacts", commonDir, path, request),
+  cancelArtifactScan: request => ipcRenderer.invoke("worktrees:cancel-artifacts", request),
+  onArtifactFound: callback => {
+    const listener = (_event: Electron.IpcRendererEvent, request: string, row: import("../shared/worktrees").WorktreeArtifact) => callback(request, row);
+    ipcRenderer.on("worktrees:artifact-found", listener);
+    return () => { ipcRenderer.removeListener("worktrees:artifact-found", listener); };
+  },
+  deleteWorktreeArtifact: token => ipcRenderer.invoke("worktrees:delete-artifact", token),
   trashWorktreeArtifact: (token) => ipcRenderer.invoke("worktrees:trash-artifact", token),
   setWorktreeKeep: (commonDir, path, reason) => ipcRenderer.invoke("worktrees:set-keep", commonDir, path, reason),
   setWorktreeRepositoryKeep: (commonDir, reason) => ipcRenderer.invoke("worktrees:set-repository-keep", commonDir, reason),

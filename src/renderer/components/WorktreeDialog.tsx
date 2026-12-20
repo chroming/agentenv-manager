@@ -1,6 +1,6 @@
 import {
   AlertTriangle, ArrowLeft, Check, CircleStop, Clock3, Copy, FolderGit2, GitBranch,
-  FolderSearch, History, LoaderCircle, LockKeyhole, Maximize2, Minimize2, Plus,
+  HardDrive, FolderSearch, History, LoaderCircle, LockKeyhole, Maximize2, Minimize2, Plus,
   RotateCcw, Trash2, X, Eye, EyeOff, Info
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -9,7 +9,8 @@ import type {
 } from "../../shared/worktrees";
 import { canEmptyWorktreeTrashRecord, canSelectWorktreeForCleanup, isAutomaticCleanupCandidate, WORKTREE_REMOVAL_TIMEOUT_MS } from "../../shared/worktrees";
 import type { UiState, UiStateUpdate, WorktreeSort } from "../../shared/uiState";
-import { GeneratedFiles, RelatedConversations, useLocalActivity } from "./WorktreeInsights";
+import { WorktreeSpaceDialog, type ArtifactCache } from "./WorktreeSpaceDialog";
+import { RelatedConversations, useLocalActivity } from "./WorktreeInsights";
 import { lastActivity, sortWorktreeGroups, worktreeGroupMetric, worktreeName } from "../worktreeSort";
 import { formatBytes } from "../formatBytes";
 import { useModalDialog } from "../hooks/useModalDialog";
@@ -42,6 +43,11 @@ interface WorktreeSortPreference {
   onUpdateUiState?(update: UiStateUpdate): void;
 }
 
+function Reasons({ labels }: { labels: string[] }) {
+  return labels.length < 2 ? <span>{labels[0]}</span> :
+    <ul className="review-reasons">{[...new Set(labels)].map(label => <li key={label}>{label}</li>)}</ul>;
+}
+
 export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initialPath, initialRepository, onPathHandled, onConversation, uiState, onUpdateUiState }: {
   open: boolean; onClose(): void; presentation?: "dialog" | "page";
 } & WorktreeSortPreference) => {
@@ -66,6 +72,10 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
       if (value.preparation) setReviewItems((current) => current.map((item) => applyWorktreePreparation(item, value.preparation!)));
     }
   }), []);
+  const [spaceEntries, setSpaceEntries] = useState<WorktreeEntry[]>();
+  const spaceCache = useRef<ArtifactCache>(new Map());
+  const canInspect = (row: WorktreeEntry) => !row.main && row.exists && !row.locked;
+  const spaceLabel = t("Free up space");
   const [inventory, setInventory] = useState<WorktreeInventory>();
   const [scanning, setScanning] = useState(false);
   const acceptInventory = (value: WorktreeInventory) => setInventory((current) =>
@@ -126,9 +136,10 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
     setRepositoryFocus("");
   }, [view, repositoryFocus]);
 
-  useModalDialog({ open: open && (presentation === "dialog" || view !== "list"), dialogRef, initialFocusRef: closeRef, focusKey: view, onDismiss: dismiss, dismissDisabled: Boolean(busy) });
+  useModalDialog({ open: open && !spaceEntries && (presentation === "dialog" || view !== "list"), dialogRef, initialFocusRef: closeRef, focusKey: view, onDismiss: dismiss, dismissDisabled: Boolean(busy) });
 
   const refresh = async (visible = true, background = false) => {
+    if (visible) spaceCache.current.clear();
     const request = ++scanRequest.current;
     if (visible) { setScanning(true); setError(""); }
     setSelected([]);
@@ -468,6 +479,8 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
   const review = (entry: WorktreeEntry) => {
     setTitles([]); setDetail(entry); setGitDetailsExpanded(false); setError(""); setView("detail");
   };
+  const openSpace = (scope?: string) => setSpaceEntries((inventory?.entries ?? [])
+    .filter(row => canInspect(row) && (!scope || row.commonDir === scope)));
   const toolbar = <CatalogToolbar aria-label={t("Worktrees")}
         search={<SearchField label={t("Search Worktrees")} placeholder={t("Search")} value={query} onChange={(event) => { setQuery(event.target.value); setSelected([]); }} />}
         controls={<>
@@ -494,6 +507,8 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
             <FilterReset disabled={filter === "all" && !repository} onReset={() => { setRepository(undefined); setFilter("all"); setSelected([]); }} />
           </CatalogFilters>
         </>} actions={<>
+          <IconButton label={spaceLabel} variant="ghost" disabled={!!busy || !inventory?.entries.some(canInspect)}
+            onClick={() => openSpace()}><HardDrive size={16} /></IconButton>
           <WorktreeSelectionMenu entries={visibleEntries} selected={selected} onChange={setSelected} scope="view" disabled={Boolean(busy) || !visibleEntries.length} />
           <IconButton label={t("Scan locations")} variant="ghost" disabled={Boolean(busy)} onClick={() => { setError(""); setView("locations"); }} title={inventory?.incomplete ? [t("Some locations could not be fully scanned"), ...inventory.issues].join("\n") : t("Scan locations")}>
             {inventory?.incomplete ? <AlertTriangle size={16} /> : <FolderSearch size={16} />}
@@ -533,13 +548,18 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
               {entries.some((entry) => entry.measurementPending) ? <InteractiveStatus size="metadata" busy label={t("Measuring size...")} />
                 : <CatalogSortMetric kind="size" label={t("Total size")} value={worktreeGroupMetric(entries, "size-desc")} />}
               <ToolbarOverflowMenu label={t("Repository actions")} menuLabel={t("Repository actions")} busy={busy === commonDir} disabled={Boolean(busy)} items={[
+                { id: "space", label: spaceLabel, icon: <HardDrive size={15} />, onSelect: () => openSpace(commonDir) },
                 { id: "keep", label: t(kept ? "Stop ignoring repository" : "Ignore repository"), icon: kept ? <Eye size={15} /> : <EyeOff size={15} />, onSelect: () => void setRepositoryKeep(commonDir, kept) }
               ]} />
               {!kept ? <WorktreeSelectionMenu entries={entries} selected={selected} onChange={setSelected} scope="repository" disabled={Boolean(busy)} /> : null}
             </ControlGroup>}>
             <AlignedResourceList actionTrack="compact" className="worktree-dialog__entries worktree-dialog__selectable-entries">
-            {entries.map((entry) => { const status = worktreeStatus(entry); return <ResourceRow
-              onContextMenu={(event) => { if (busy || !canSelectWorktreeForCleanup(entry)) return; event.preventDefault(); setContext({ entry, x: event.clientX, y: event.clientY, returnFocus: event.currentTarget.querySelector<HTMLElement>("button") ?? event.currentTarget }); }}
+            {entries.map((entry) => { const status = worktreeStatus(entry);
+              const cached = spaceCache.current.get(entryKey(entry));
+              const generated = cached && Date.now() - cached.at < 120000 && cached.rows.length > 0
+                ? formatBytes(cached.rows.reduce((sum, row) => sum + row.sizeBytes, 0)) : undefined;
+              return <ResourceRow
+              onContextMenu={(event) => { if (busy || (!canInspect(entry) && !canSelectWorktreeForCleanup(entry))) return; event.preventDefault(); setContext({ entry, x: event.clientX, y: event.clientY, returnFocus: event.currentTarget.querySelector<HTMLElement>("button") ?? event.currentTarget }); }}
               key={entryKey(entry)} density="compact" appearance="plain" icon={entry.locked ? <LockKeyhole size={16} /> : <FolderGit2 size={16} />}
               title={<TextAction title={[entry.path, entry.branch ? `${t("Branch")}: ${entry.branch}` : entry.head].filter(Boolean).join("\n")} onClick={() => review(entry)}>{nameFromPath(entry.path)}</TextAction>}
               description={<span className="worktree-dialog__identity"><span className="selectable" title={entry.path}>{worktreeDisplayPath(entry)}</span>
@@ -547,7 +567,11 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
               metadata={entry.main ? undefined : <span className="worktree-dialog__metrics">
                 {entry.measurementPending ? <InteractiveStatus size="metadata" label={t("Measuring size...")} /> : <>
                   {modifiedMetric(entry)}
-                  <CatalogSortMetric kind="size" label={t("Size")} value={entry.sizeBytes} />
+                  <ControlGroup density="compact">
+                    <CatalogSortMetric kind="size" label={t("Size")} value={entry.sizeBytes} />
+                    {generated && <IconButton size="compact" variant="ghost" label={spaceLabel + " · " + generated}
+                      disabled={!!busy} onClick={() => setSpaceEntries([entry])}><HardDrive size={14} /></IconButton>}
+                  </ControlGroup>
                 </>}
               </span>}
               state={<InteractiveStatus size="metadata" tone={status.tone} title={reasonLabels(entry).join("\n")} reviewLabel={t("Review {{name}}", { name: nameFromPath(entry.path) })} onReview={() => review(entry)}
@@ -595,17 +619,11 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
             ...(detail.keptReason?.startsWith("until:") ? [{ label: t("Ignored until"), value: formatDate(Number(detail.keptReason.slice(6))) }] : []),
             { label: t("Last modified"), value: detail.modifiedAt && Number.isFinite(Date.parse(detail.modifiedAt)) ? formatDate(detail.modifiedAt) : t("Unavailable") }
           ]} />
-          {!detail.keptReason && !detail.locked && detail.exists && !detail.submodules && <GeneratedFiles key={detail.path} entry={detail} onBusy={setBusy} onMoved={() => {
-            setDetail({ ...detail, sizeBytes: undefined });
-            void refresh(false).then((latest) => {
-              const updated = latest?.entries.find((item) => entryKey(item) === entryKey(detail));
-              if (updated) setDetail((row) => row?.path === updated.path ? updated : row);
-            });
-          }} />}
+          {canInspect(detail) && <div><TextAction onClick={() => setSpaceEntries([detail])}>{spaceLabel}</TextAction></div>}
           {onConversation && <RelatedConversations key={detail.path} entry={detail} onConversation={onConversation} onContext={setTitles} />}
           {detail.reasons.length ? worktreeStatus(detail).tone === "warning"
-            ? <Notice tone="warning" icon={<AlertTriangle size={15} />}>{reasonLabels(detail).join(" · ")}</Notice>
-            : <p>{reasonLabels(detail).join(" · ")}</p> : <p>{t("No local file changes found. Review the purpose of this worktree before removing it.")}</p>}
+            ? <Notice tone="warning" icon={<AlertTriangle size={15} />}><Reasons labels={reasonLabels(detail)} /></Notice>
+            : <Reasons labels={reasonLabels(detail)} /> : <p>{t("No local file changes found. Review the purpose of this worktree before removing it.")}</p>}
           {detail.reasonDetails?.filter((reason) => reason.detail).map((reason, index) => <DiagnosticMessage key={index} message={reason.detail!} />)}
           {detail.changes.length ? <section><SectionLabel as="h4" count={detail.changes.length}>{t("Changed and untracked paths")}</SectionLabel><PathListPreview paths={detail.changes} /></section> : null}
           {detail.ignored.length ? <section><SectionLabel as="h4" count={detail.ignored.length}>{t("Ignored paths")}</SectionLabel><PathListPreview paths={detail.ignored} /></section> : null}
@@ -728,9 +746,16 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
     </ModalFrame>
   );
   const contextMenu = context ? <ContextMenu label={t("Worktree actions")} anchor={context} onClose={() => setContext(undefined)} items={[
+    ...(canInspect(context.entry) ? [{ id: "space", label: spaceLabel, icon: <HardDrive size={15} />, onSelect: () => setSpaceEntries([context.entry]) }] : []),
+    ...(canSelectWorktreeForCleanup(context.entry) ? [
     { id: "trash", label: t("Move to Trash..."), icon: <Trash2 size={15} />, onSelect: () => void prepare([context.entry], "manual", "trash") },
     { id: "permanent", label: t("Delete permanently..."), icon: <Trash2 size={15} />, danger: true, onSelect: () => void prepare([context.entry], "manual", "permanent") }
+    ] : [])
   ]} /> : null;
+  if (spaceEntries) return <WorktreeSpaceDialog entries={spaceEntries} cache={spaceCache.current} onClose={changed => {
+    setSpaceEntries(undefined);
+    if (changed) { dismissReview(); void refresh(false); }
+  }} />;
   if (presentation === "page") return <section className="worktree-workspace" aria-label={t("Worktrees")}>
     {toolbar}
     <div className="worktree-workspace__body worktree-dialog__body">{list}</div>

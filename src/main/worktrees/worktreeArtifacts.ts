@@ -1,80 +1,173 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import * as nativeFs from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { GitCommandRunner } from "../skillSources/gitCommandRunner";
-import type { WorktreeArtifact } from "../../shared/worktrees";
+import type { ArtifactKind, WorktreeArtifact } from "../../shared/worktrees";
+import { removeArtifact } from "./worktreeRemovalProcess";
+import { scanArtifact } from "./artifactTree.mjs";
 
-// Only direct children with both a manifest and a generator-specific marker.
-const rules = [
-  ["node_modules", "package.json", ".package-lock.json"],
-  ["node_modules", "package.json", ".modules.yaml"],
-  ["node_modules", "package.json", ".yarn-integrity"],
-  [".next", "package.json", "build-manifest.json"],
-  [".venv", "pyproject.toml", "pyvenv.cfg"],
-  ["target", "Cargo.toml", ".rustc_info.json"]
-] as const;
+const fs: typeof nativeFs = process.versions.electron ? createRequire(import.meta.url)("original-fs").promises : nativeFs;
+const { lstat, realpath, statfs } = fs;
 
-const regular = async (path: string) => (await lstat(path).catch(() => undefined))?.isFile();
-export const createArtifactReview = (validate: (common: string, root: string) => Promise<GitCommandRunner>) => {
+type Rule = [ArtifactKind, string[], string[], boolean?];
+const js = ["package.json"];
+const gradle = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"];
+const rules = new Map<string, Rule>([
+  ["node_modules", ["dependencies", js, [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".yarn-state.yml"]]],
+  [".next", ["build", js, ["build-manifest.json", "routes-manifest.json"]]],
+  [".nuxt", ["build", js, ["nuxt.d.ts", "nuxt.json"]]],
+  [".vite", ["cache", js, ["deps/_metadata.json"]]],
+  [".turbo", ["cache", js, ["turbo-build.log", "cache"]]],
+  [".pytest_cache", ["cache", [], ["CACHEDIR.TAG"]]],
+  [".mypy_cache", ["cache", [], ["CACHEDIR.TAG"]]],
+  [".ruff_cache", ["cache", [], ["CACHEDIR.TAG"]]],
+  ["__pycache__", ["cache", [], []]],
+  [".venv", ["dependencies", [], ["pyvenv.cfg"], true]],
+  ["venv", ["dependencies", [], ["pyvenv.cfg"], true]],
+  ["target", ["build", ["Cargo.toml", "pom.xml"], [".rustc_info.json", "maven-status"]]],
+  [".gradle", ["cache", gradle, ["buildOutputCleanup/cache.properties"]]],
+  ["build", ["build", [...js, ...gradle], ["asset-manifest.json", "reports", "kotlin", "generated"], true]],
+  ["dist", ["build", js, [".vite/manifest.json", "manifest.json", "index.html"], true]],
+  ["out", ["build", js, ["index.html", "_next"], true]],
+  ["coverage", ["build", js, ["lcov.info", "coverage-final.json"], true]],
+  ["playwright-report", ["build", js, ["index.html"], true]],
+  ["Pods", ["dependencies", ["Podfile"], ["Manifest.lock"], true]],
+  [".build", ["build", ["Package.swift"], ["workspace-state.json"], true]]
+]);
+
+const stat = (path: string) => lstat(path).catch(error => {
+  if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+  return undefined;
+});
+const directoryMarkers = new Set(["cache", "maven-status", "reports", "kotlin", "generated", "_next"]);
+const hasMarker = async (base: string, names: string[]) => {
+  for (const name of names) {
+    const path = join(base, name);
+    if (name.includes("/") && !(await stat(dirname(path)))?.isDirectory()) continue;
+    const info = await stat(path);
+    if (info?.isFile() || (directoryMarkers.has(name) && info?.isDirectory())) return true;
+  }
+  return !names.length;
+};
+
+type Context = { runner: GitCommandRunner; protectedPaths: string[] };
+export const createArtifactReview = (validate: (common: string, root: string) => Promise<Context>) => {
   const tickets = new Map<string, { common: string; root: string; name: string; digest: string; expires: number }>();
-  const inspect = async (common: string, root: string, only?: string) => {
-    const runner = await validate(common, root);
-    const git = async (...args: string[]) => (await runner.run(["-c", "core.fsmonitor=false", ...args],
-      { cwd: root, timeoutMs: 5000, maxOutputBytes: 65536, env: { GIT_OPTIONAL_LOCKS: "0" } })).stdout.trimEnd();
-    if (await realpath(root) !== root || await git("rev-parse", "--show-toplevel") !== root ||
-        await realpath(await git("rev-parse", "--path-format=absolute", "--git-common-dir")) !== common ||
-        !await regular(join(root, ".git"))) throw new Error("Worktree identity changed. Refresh before continuing.");
-    const device = (await lstat(root)).dev;
-    const found = new Map<string, { sizeBytes: number; digest: string }>();
-    for (const [name, manifest, marker] of rules) {
-      if ((only && only !== name) || found.has(name)) continue;
-      const path = join(root, name);
-      if (!await regular(join(root, manifest)) || !(await lstat(path).catch(() => undefined))?.isDirectory() ||
-          !await regular(join(path, marker)) || await realpath(path) !== path) continue;
-      if (await git("ls-tree", "HEAD", "--", name)) continue;
-      if (await git("ls-files", "--cached", "--others", "--exclude-standard", "--", name)) continue;
-      if (await git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--", name) !== name + "/") continue;
-      const hash = createHash("sha256");
-      const pending = [path];
-      let sizeBytes = 0, count = 0;
-      const deadline = Date.now() + 30000;
-      while (pending.length) {
-        if (++count > 300000 || Date.now() > deadline) throw new Error("Artifact inspection exceeded the local limits.");
-        const next = pending.pop()!;
-        const info = await lstat(next, { bigint: true });
-        if (info.dev !== BigInt(device) || !(info.isDirectory() || info.isFile() || info.isSymbolicLink())) break;
-        hash.update(JSON.stringify([next, String(info.ino), String(info.ctimeNs), String(info.size)]));
-        if (info.isDirectory()) {
-          const names = (await readdir(next)).sort();
-          if (names.some((child) => /^(?:\.git|\.hg|\.svn|\.env(?:\..*)?|\.ssh|\.gitmodules)$/i.test(child))) break;
-          for (const child of names) pending.push(join(next, child));
-        } else sizeBytes += Number(info.size);
-        // Nested links are moved as links, never followed.
-        if (!pending.length) found.set(name, { sizeBytes, digest: hash.digest("hex") });
+  const inspect = async (common: string, root: string, only?: string, signal?: AbortSignal,
+    emit?: (row: WorktreeArtifact) => void, permanent = false) => {
+    signal?.throwIfAborted();
+    const { runner, protectedPaths } = await validate(common, root);
+    const git = async (...args: string[]) => (await runner.run(["--literal-pathspecs", "-c", "core.fsmonitor=false", ...args],
+      { cwd: root, timeoutMs: 8000, signal, maxOutputBytes: 4194304, env: { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" } })).stdout;
+    const [top, gitDir, ...extra] = (await git("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")).trimEnd().split("\n");
+    if (await realpath(root) !== root || top !== root || !gitDir || extra.length || await realpath(gitDir) !== common ||
+        !(await stat(join(root, ".git")))?.isFile()) throw new Error("Worktree identity changed. Refresh before continuing.");
+    const device = (await lstat(root, { bigint: true })).dev;
+    // Git enumerates ignored directories without descending into dependency trees.
+    const ignored = await git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", ...(only ? ["--", only] : []));
+    const rows: WorktreeArtifact[] = [];
+    const failures: string[] = [];
+    const candidates: string[] = [];
+    for (const dir of ignored.split("\0")) {
+      signal?.throwIfAborted();
+      if (!dir.endsWith("/") || /[\\\u0000-\u001f\uFFFD]/.test(dir)) continue;
+      const name = dir.slice(0, -1);
+      const parts = name.split("/");
+      const leaf = parts.pop()!;
+      const rule = rules.get(leaf);
+      if (!rule || (only && only !== name) || isAbsolute(name) || parts.some(p => !p || p === "." || p === ".." || rules.has(p))) continue;
+      candidates.push(name);
+    }
+    // A path may still be present in HEAD after a staged deletion. Check both
+    // trees, splitting mixed batches so a single protected path cannot hide peers.
+    const eligible = async (names: string[]): Promise<string[]> => {
+      signal?.throwIfAborted();
+      if ((names.length > 1 && names.join(" ").length > 12000) ||
+          await git("ls-tree", "-z", "HEAD", "--", ...names) ||
+          await git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...names)) {
+        if (names.length === 1) return [];
+        const mid = names.length >> 1;
+        return [...await eligible(names.slice(0, mid)), ...await eligible(names.slice(mid))];
+      }
+      return names;
+    };
+    for (let i = 0; i < candidates.length; i += 48) {
+      const names = await eligible(candidates.slice(i, i + 48));
+      for (const name of names) {
+        signal?.throwIfAborted();
+        const leaf = name.split("/").at(-1)!;
+        const rule = rules.get(leaf)!;
+        const path = join(root, name);
+        const parent = dirname(path);
+        try {
+          const contains = (a: string, b: string) => {
+            const rel = relative(a, b);
+            return !rel || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
+          };
+          if (protectedPaths.some(p => contains(path, p) || contains(p, path))) continue;
+          if (!(await stat(path))?.isDirectory() || await realpath(path) !== path) continue;
+          if (leaf === "target" && !(
+            (await hasMarker(parent, ["Cargo.toml"]) && await hasMarker(path, [".rustc_info.json"])) ||
+            (await hasMarker(parent, ["pom.xml"]) && (await stat(join(path, "maven-status")))?.isDirectory())
+          )) continue;
+          let nested = false;
+          for (let p = parent; p !== root; p = dirname(p)) {
+            if (dirname(p) === p || await stat(join(p, ".git")) || BigInt((await lstat(p)).dev) !== device) { nested = true; break; }
+          }
+          const [kind, manifests, markers, manual] = rule;
+          if (nested || !await hasMarker(parent, manifests) || !await hasMarker(path, markers)) continue;
+          if (only && permanent) {
+            const current = await lstat(path, { bigint: true });
+            if (current.isDirectory() && current.dev === device)
+              return { rows, info: { inode: String(current.ino), device: String(device), digest: undefined } };
+            continue;
+          }
+          const info = await scanArtifact(fs, path, device, signal);
+          if (!info || await realpath(path) !== path) continue;
+          if (only) return { rows, info };
+          const token = randomUUID();
+          tickets.set(token, { common, root, name, digest: info.digest, expires: Date.now() + 30 * 60000 });
+          const row = { name, kind, recommended: !manual && !info.manual, sizeBytes: info.sizeBytes, estimatedBytes: info.estimatedBytes, token };
+          rows.push(row);
+          emit?.(row);
+        } catch (error) {
+          if (only || signal?.aborted) throw error;
+          failures.push(name + ": " + String(error));
+        }
       }
     }
-    return found;
+    if (failures.length) throw new Error(failures.join("\n"));
+    return { rows };
   };
   return {
-    async preview(common: string, root: string): Promise<WorktreeArtifact[]> {
-      const found = await inspect(common, root);
-      for (const [key, value] of tickets) if (value.expires < Date.now()) tickets.delete(key);
-      return Array.from(found, ([name, { sizeBytes, digest }]) => {
-        const token = randomUUID();
-        tickets.set(token, { common, root, name, digest, expires: Date.now() + 300000 });
-        return { name, sizeBytes, token };
-      });
+    async preview(common: string, root: string, signal?: AbortSignal, emit?: (row: WorktreeArtifact) => void) {
+      for (const [key, value] of tickets) {
+        // Map iteration follows issuance order; live tickets need no repeated scan.
+        if (value.expires >= Date.now()) break;
+        tickets.delete(key);
+      }
+      return (await inspect(common, root, undefined, signal, emit)).rows;
     },
-    async trash(token: string, move: (path: string) => Promise<void>) {
+    async trash(token: string, move: (path: string) => Promise<void>, permanent = false) {
       const ticket = tickets.get(token);
       tickets.delete(token);
       if (ticket && ticket.expires >= Date.now()) {
         const { common, root, name, digest } = ticket;
-        const path = join(root, name);
-        if ((await inspect(common, root, name)).get(name)?.digest === digest && await realpath(path) === path &&
-            ticket.expires >= Date.now()) {
-          await move(path);
-          return;
+        const path = resolve(root, name);
+        const free = async () => statfs(root).then(s => s.bavail * s.bsize).catch(() => undefined);
+        const { info } = await inspect(common, root, name, undefined, undefined, permanent);
+        if (info && (permanent || info.digest === digest) && await realpath(path) === path && ticket.expires >= Date.now()) {
+          if (!permanent) { await move(path); return; }
+          const before = await free();
+          try {
+            await removeArtifact({ path, artifactDigest: digest, device: info.device, inode: info.inode });
+          } catch (error) {
+            if (error instanceof Error && error.message.startsWith("Generated files changed")) throw error;
+            throw new Error("Generated folder deletion did not finish. Recheck " + path, { cause: error });
+          }
+          const after = await free();
+          return before !== undefined && after !== undefined ? after - before : undefined;
         }
       }
       throw new Error("Generated files changed or review expired. Inspect again.");

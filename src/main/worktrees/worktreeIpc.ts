@@ -25,8 +25,27 @@ export const registerWorktreeIpc = (
   diagnosticHandle("worktrees:repository-links", () => service.repositoryLinks());
   diagnosticHandle("worktrees:commit-time", (_event, common, path, head) =>
     service.commitTime(String(common), String(path), String(head)));
-  diagnosticHandle("worktrees:artifacts", (_event, common, path) =>
-    service.inspectArtifacts(z.string().parse(common), z.string().parse(path)));
+  const inspections = new Map<string, AbortController>();
+  diagnosticHandle("worktrees:artifacts", async (event, common, path, request) => {
+    const id = z.string().uuid().optional().parse(request);
+    if (!id) return service.inspectArtifacts(z.string().parse(common), z.string().parse(path));
+    const key = event.sender.id + ":" + id;
+    const controller = new AbortController();
+    inspections.set(key, controller);
+    try {
+      return await service.inspectArtifacts(z.string().parse(common), z.string().parse(path), controller.signal, row => {
+        if (!event.sender.isDestroyed()) event.sender.send("worktrees:artifact-found", id, row);
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return [];
+      throw error;
+    } finally { inspections.delete(key); }
+  });
+  diagnosticHandle("worktrees:cancel-artifacts", (event, request) => {
+    inspections.get(event.sender.id + ":" + z.string().uuid().parse(request))?.abort();
+  });
+  handleMutation("worktrees:delete-artifact", (_event, token) =>
+    service.trashArtifact(z.string().uuid().parse(token), path => shell.trashItem(path), true));
   handleMutation("worktrees:trash-artifact", (_event, token) =>
     service.trashArtifact(z.string().uuid().parse(token), (path) => shell.trashItem(path)));
   diagnosticHandle("worktrees:cached-inventory", () => service.cachedInventory());

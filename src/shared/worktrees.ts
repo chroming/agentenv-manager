@@ -58,7 +58,11 @@ export const isAutomaticCleanupCandidate = (entry: WorktreeEntry): boolean =>
   !entry.detached && !entry.headNeedsProtection && !entry.submodules &&
   entry.reasons.length === 0 && entry.changes.length === 0 && entry.ignored.length === 0;
 
+export type ArtifactKind = "dependencies" | "build" | "cache";
 export interface WorktreeArtifact {
+  kind: ArtifactKind;
+  recommended: boolean;
+  estimatedBytes: number;
   name: string;
   sizeBytes: number;
   token: string;

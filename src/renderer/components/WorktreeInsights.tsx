@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ConversationSummary } from "../../shared/types";
-import type { WorktreeArtifact, WorktreeEntry } from "../../shared/worktrees";
+import type { WorktreeEntry } from "../../shared/worktrees";
 import { useI18n } from "../i18n";
-import { formatBytes } from "../formatBytes";
 import { ExternalLink } from "lucide-react";
-import { IconButton, Button, ChoiceInput, DiagnosticMessage, SectionLabel, TextAction, InteractiveStatus } from "./ui";
+import { IconButton, ChoiceInput, SectionLabel, TextAction } from "./ui";
 
 export function useLocalActivity(open: boolean, scannedAt?: string) {
   const [activity, setActivity] = useState(new Map<string, string>());
@@ -64,53 +63,5 @@ export function RelatedConversations({ entry, onConversation, onContext }: {
         setMessage(t("Copied"));
       } catch (error) { setMessage(String(error)); }
     }}>{t("Copy review prompt for Agent")}</TextAction> {message}</div>
-  </section>;
-}
-
-export function GeneratedFiles({ entry, onBusy, onMoved }: {
-  entry: WorktreeEntry; onBusy(value: string): void; onMoved(): void;
-}) {
-  const { t } = useI18n();
-  const [rows, setRows] = useState<WorktreeArtifact[]>();
-  const [checking, setChecking] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [moving, setMoving] = useState(false);
-  const [message, setMessage] = useState("");
-  const generatedSize = rows?.reduce((n, item) => n + item.sizeBytes, 0) ?? 0;
-  const inspect = async () => {
-    setChecking(true); setMessage(""); setRows(undefined); setSelected([]);
-    try { setRows(await window.agentEnv.inspectWorktreeArtifacts(entry.commonDir, entry.path)); }
-    catch (error) { setMessage(String(error)); }
-    finally { setChecking(false); }
-  };
-  const move = async () => {
-    setMoving(true); onBusy("artifacts");
-    let moved = 0;
-    try {
-      for (const token of selected) { await window.agentEnv.trashWorktreeArtifact(token); moved++; }
-      setMessage(t("Moved to system Trash"));
-    } catch (error) { setMessage((moved ? t("Moved to system Trash") + ": " + moved + ". " : "") + String(error)); }
-    finally {
-      setRows(undefined); setSelected([]); setMoving(false); onBusy("");
-      if (moved) onMoved();
-    }
-  };
-  return <section>
-    {checking ? <InteractiveStatus busy label={t("Checking generated files...")} /> :
-      <TextAction disabled={moving} onClick={() => void inspect()}>{t("Inspect generated files")}</TextAction>}
-    {rows?.length === 0 && <p>{t("No eligible generated folders found.")}</p>}
-    {rows && rows.length > 0 && <p>{t("Generated folders")}: {formatBytes(generatedSize)}
-      {entry.sizeBytes !== undefined && entry.sizeBytes >= generatedSize &&
-        <> · {t("Other files")}: {formatBytes(entry.sizeBytes - generatedSize)}</>}</p>}
-    {rows?.map(({ name, token, sizeBytes }) => <label className="worktree-related" key={token}>
-      <ChoiceInput type="checkbox" disabled={moving} checked={selected.includes(token)}
-        onChange={() => setSelected((prev) => prev.includes(token) ? prev.filter((id) => id !== token) : [...prev, token])} />
-      {name} · {formatBytes(sizeBytes)}
-    </label>)}
-    {!!selected.length && <>
-      <p>{t("Entire folders, including custom files, will move to system Trash. Empty it to free space.")}</p>
-      <Button variant="danger" busy={moving} disabled={moving} onClick={() => void move()}>{t("Move selected folders to system Trash")}</Button>
-    </>}
-    {message && <DiagnosticMessage message={message} />}
   </section>;
 }

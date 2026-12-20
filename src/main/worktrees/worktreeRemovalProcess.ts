@@ -15,8 +15,9 @@ export class WorktreeRemovalTimeoutError extends Error {
   }
 }
 
-interface RemovalRequest { path: string; device: string; inode: string }
+interface RemovalRequest { artifactDigest?: string; path: string; device: string; inode: string }
 interface RemovalProcess {
+  release?(): void;
   events: EventEmitter;
   stderr: NodeJS.ReadableStream | null;
   pid(): number | undefined;
@@ -94,3 +95,63 @@ export const removeWorktreeContents = (request: RemovalRequest, signal: AbortSig
     });
   });
 };
+
+// Only independent generated folders can reuse an idle worker. Whole Worktrees
+// keep the separate exit-confirmed process lifecycle above.
+let idle: RemovalProcess | undefined;
+export function removeArtifact(request: RemovalRequest & { artifactDigest: string }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const reused = idle;
+    idle = undefined;
+    const child = reused ?? startProcess();
+    if (!reused) child.stderr?.resume();
+    child.stderr?.resume();
+    let failure: Error | undefined;
+    let kill: ReturnType<typeof setTimeout> | undefined;
+    const stop = (error: Error) => {
+      if (failure) return;
+      failure = error;
+      try { child.terminate(); } catch { /* await exit */ }
+      kill = setTimeout(() => { try { child.terminate(true); } catch { /* await exit */ } }, 750);
+    };
+    const deadline = setTimeout(() => stop(new Error("Generated folder cleanup timed out")), WORKTREE_REMOVAL_TIMEOUT_MS);
+    const detach = () => {
+      clearTimeout(deadline);
+      clearTimeout(kill);
+      child.events.off("message", message);
+      child.events.off("error", stop);
+      child.events.off(child.exitEvent, exited);
+    };
+    const exited = () => {
+      detach();
+      reject(failure ?? new Error("Cleanup process exited before completion"));
+    };
+    const message = (result: { ok?: boolean; error?: { message?: string } }) => {
+      if (failure || typeof result.ok !== "boolean") return;
+      if (!result.ok) return stop(new Error(result.error?.message ?? "Generated folder cleanup failed"));
+      detach();
+      if (idle) { child.terminate(); resolve(); return; }
+      idle = child;
+      const forget = () => {
+        if (idle === child) idle = undefined;
+        child.events.off(child.exitEvent, forget);
+        child.events.off("error", forget);
+        clearTimeout(timer);
+      };
+      const timer = setTimeout(() => {
+        forget();
+        try { child.terminate(); } catch { /* already exited */ }
+      }, 1000);
+      child.events.once(child.exitEvent, forget);
+      child.events.once("error", forget);
+      child.release = forget;
+      resolve();
+    };
+    const send = () => { try { child.send(request); } catch (error) { stop(error as Error); } };
+    child.events.on("message", message);
+    child.events.once("error", stop);
+    child.events.once(child.exitEvent, exited);
+    if (reused) { reused.release?.(); send(); }
+    else child.events.once("spawn", send);
+  });
+}

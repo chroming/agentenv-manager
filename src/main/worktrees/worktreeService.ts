@@ -490,14 +490,20 @@ export const createWorktreeService = ({
 
   const artifacts = createArtifactReview(async (common, root) => {
     if (!await isKnownCandidate(common, root)) throw new Error("Refresh Worktrees before inspecting generated files.");
-    const repo = await readRepository(common);
-    const entry = await findEntry(common, root, repo, true);
-    if (entry.main || entry.locked || entry.keptReason || !entry.exists || entry.submodules ||
-        repo.entries.some((other) => other.path !== root && isWithin(root, other.path)) ||
-        (await projectStore.listLocalRootPaths()).some((folder) => folder !== root && isWithin(root, folder))) {
-      throw new Error("Protected or nested workspace. No generated files were moved.");
+    const runner = await git();
+    const entries = await readRegistration(runner, common);
+    const entry = entries.find(row => resolve(row.path) === root);
+    if (!entry || entry === entries[0] || entry.locked || !isAbsolute(root)) {
+      throw new Error("Only unlocked linked Worktrees can be inspected.");
     }
-    return repo.runner;
+    const protectedPaths = [common, appDataRoot, recoveryRoot, process.cwd(),
+      ...entries.map(row => resolve(row.path)), ...await projectStore.listLocalRootPaths()];
+    const canonical = await Promise.all(protectedPaths.map(path => realpath(path)
+      .catch(error => { if (isMissingFileError(error)) return resolve(path); throw error; })));
+    // Keep evidence from this live registration even when a mutation invalidates the UI inventory.
+    discovered.add(discoveredKey(common, root));
+    return { runner, protectedPaths: [...protectedPaths, ...canonical].filter(path =>
+      path !== root && isWithin(root, path)) };
   });
   const service: WorktreeService = {
     async repositoryLinks() {

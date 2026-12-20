@@ -405,11 +405,19 @@ on the next scan after their deadline. Only successful removals from a complete
 inventory establish a device-local baseline for newly discovered paths.
 
 Generated-folder review is opt-in and independent of whole-tree removal.
-Only recognized direct children with a project manifest, generator marker,
-Git ignore evidence and no tracked files are offered. Nothing is preselected.
-Revalidate registration and directory fingerprints before moving a selected
-folder to the OS Trash; never permanently delete it or include it in an AEM
-Trash purge. The size is logical, not guaranteed free space.
+Only recognized generated directories with tool-specific evidence, Git ignore
+evidence and no tracked files are offered, including nested packages. Never
+follow symlinks into other projects. Nothing is preselected. Recommendations
+exclude ignored Worktrees and manual-review directories. Explicit selection is
+allowed on dirty or kept linked trees; never change Git registration or branches.
+Revalidate registration, protected paths and a single-use directory fingerprint
+before each operation. System Trash and permanent deletion require separate
+explicit confirmation of the complete selection. Neither operation creates an
+AEM backup. Worktree-level selection includes only recommended folders; select
+manual items individually. Permanent cleanup must match the reviewed snapshot
+and remove only verified entries, never recursively erase late arrivals.
+Logical bytes, estimated savings and observed free space differ.
+Normal inventory, measurements and cleanup never trigger artifact analysis.
 
 Changing roots or removing/restoring worktrees invalidates cached inventory. Keep and
 integration decisions invalidate freshness without requiring directory rediscovery.

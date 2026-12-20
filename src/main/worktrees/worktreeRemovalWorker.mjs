@@ -1,3 +1,4 @@
+import { removeReviewed } from "./artifactTree.mjs";
 import { createRequire } from "node:module";
 import { isAbsolute, resolve } from "node:path";
 
@@ -21,7 +22,8 @@ const remove = async (request) => {
     // The owner retries the whole verified slot. Per-directory retries multiply
     // recursively and can turn a persistent ENOTEMPTY into hours of waiting.
     reply({ stage: "removing" });
-    await fs.rm(request.path, { recursive: true, force: true, maxRetries: 0 });
+    if ("artifactDigest" in request) await removeReviewed(fs, request);
+    else await fs.rm(request.path, { recursive: true, force: true, maxRetries: 0 });
     reply({ ok: true });
   } catch (error) {
     reply({ ok: false, error: { message: error instanceof Error ? error.message : String(error), code: error?.code } });
@@ -29,7 +31,11 @@ const remove = async (request) => {
 };
 
 let started = false;
-const receive = (request) => { if (!started) { started = true; void remove(request); } };
+const receive = request => {
+  if (started) return;
+  started = true;
+  void remove(request).finally(() => { if (request?.artifactDigest) started = false; });
+};
 if (process.parentPort) process.parentPort.on("message", ({ data }) => receive(data));
 else {
   process.on("message", receive);

@@ -153,7 +153,10 @@ export interface AgentEnvApi {
   removeWorktreeScanRoot(path: string): Promise<void>;
   worktreeRepositoryLinks(): Promise<Array<{ root: string; paths: string[] }>>;
   worktreeCommitTime(common: string, path: string, head: string): Promise<string | undefined>;
-  inspectWorktreeArtifacts(commonDir: string, path: string): Promise<import("./worktrees").WorktreeArtifact[]>;
+  cancelArtifactScan(requestId: string): Promise<void>;
+  onArtifactFound(callback: (requestId: string, row: import("./worktrees").WorktreeArtifact) => void): () => void;
+  deleteWorktreeArtifact(token: string): Promise<number | undefined>;
+  inspectWorktreeArtifacts(commonDir: string, path: string, requestId?: string): Promise<import("./worktrees").WorktreeArtifact[]>;
   trashWorktreeArtifact(token: string): Promise<void>;
   setWorktreeKeep(commonDir: string, path: string, reason?: string): Promise<void>;
   setWorktreeRepositoryKeep(commonDir: string, reason?: string): Promise<void>;
