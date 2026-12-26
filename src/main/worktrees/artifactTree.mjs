@@ -4,10 +4,10 @@ import { basename, dirname, join } from "node:path";
 // Both sides use the real filesystem (never Electron's virtual ASAR directories).
 const sensitive = /^(?:\.git|\.hg|\.svn|\.env(?:\..*)?|\.ssh|\.gitmodules|\.npmrc|\.netrc|\.aws|\.gnupg|id_(?:rsa|ed25519|ecdsa)|.*\.(?:pem|key|p12|pfx|sqlite3?|db|kdbx|keystore)|.*\uFFFD.*)$/i;
 const identity = info => [info.dev, info.ino, info.mode, info.mtimeNs, info.size].join(":");
-const marker = info => identity(info) + ":" + info.ctimeNs;
+export const marker = info => identity(info) + ":" + info.ctimeNs;
 const moduleFiles = new Set([".modules.yaml", ".package-lock.json", ".yarn-integrity", ".yarn-state.yml", ".pnpm-workspace-state-v1.json", ".DS_Store"]);
 
-export async function scanArtifact(fs, path, device, signal, collect = false) {
+export async function scanArtifact(fs, path, device, signal, collect = false, observe) {
   const hash = createHash("sha256");
   const pending = [path], plan = [];
   const modules = basename(path) === "node_modules";
@@ -19,7 +19,7 @@ export async function scanArtifact(fs, path, device, signal, collect = false) {
     const batch = pending.splice(-64);
     count += batch.length;
     if (count > 500000 || performance.now() > deadline) throw new Error("Artifact inspection exceeded the local limits.");
-    const stats = await Promise.all(batch.map(next => fs.lstat(next, { bigint: true })));
+    const stats = fs.lstatSync ? batch.map(next => fs.lstatSync(next, { bigint: true })) : await Promise.all(batch.map(next => fs.lstat(next, { bigint: true })));
     for (const [i, info] of stats.entries()) {
       const next = batch[i];
       if (info.dev !== device || !(info.isDirectory() || info.isFile() || info.isSymbolicLink())) return;
@@ -28,7 +28,8 @@ export async function scanArtifact(fs, path, device, signal, collect = false) {
         inode = String(info.ino);
       }
       const stamp = marker(info);
-      hash.update(next).update("\0").update(stamp).update("\0");
+      observe?.(next, info, stamp);
+      hash.update(next + "\0" + stamp + "\0");
       if (collect) {
         // Removing a sibling hard link changes ctime but not the file data.
         const linked = info.nlink > 1n && info.isFile();
@@ -36,7 +37,7 @@ export async function scanArtifact(fs, path, device, signal, collect = false) {
       }
       if (info.isDirectory()) {
         if (python && next !== path) return;
-        const children = (await fs.readdir(next)).sort();
+        const children = (fs.readdirSync ? fs.readdirSync(next) : await fs.readdir(next)).sort();
         if ((children.includes("HEAD") && children.includes("objects") && children.includes("refs")) || children.some(child => sensitive.test(child))) return;
         if (python && (!children.length || children.some(child => !child.endsWith(".pyc")))) return;
         if (children.length + pending.length + count > 500000) throw new Error("Artifact inspection exceeded the local limits.");

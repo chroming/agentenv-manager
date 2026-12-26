@@ -121,6 +121,20 @@ it("reports the newest local file mtime, including ignored files but excluding G
   expect(await measureWorktreeTree(empty)).toEqual({ sizeBytes: 0, modifiedAt: undefined });
 });
 
+it("expires generated metrics even when an in-place write leaves directory stamps unchanged", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aem-generated-"));
+  roots.push(root);
+  const dir = join(root, "dist");
+  await mkdir(dir);
+  const output = join(dir, "bundle.js");
+  await writeFile(output, "v1");
+  const prior = (await measureWorktreeTree(root))!.summaries!;
+  expect(prior).toHaveLength(1);
+  await writeFile(output, "updated");
+  prior[0].at -= 121000;
+  expect((await measureWorktreeTree(root, undefined, undefined, prior))?.sizeBytes).toBe(7);
+});
+
 it("counts allocated blocks once per hard link and keeps source time separate from build output", async () => {
   const root = await mkdtemp(join(tmpdir(), "aem-worktree-blocks-"));
   roots.push(root);

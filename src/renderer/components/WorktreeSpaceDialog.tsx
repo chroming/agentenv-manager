@@ -95,7 +95,7 @@ export function WorktreeSpaceDialog({ entries, cache, onClose }: {
             publish(entry, saved.rows);
           } else {
             jobs.set(request, entry);
-            const rows = await window.agentEnv.inspectWorktreeArtifacts(entry.commonDir, entry.path, request);
+            const rows = await window.agentEnv.inspectWorktreeArtifacts(entry.commonDir, entry.path, request, revision > 0);
             if (cancelled) return;
             cache.set(key, { at: Date.now(), rows });
             publish(entry, rows);

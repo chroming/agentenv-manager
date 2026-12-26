@@ -290,6 +290,44 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
     .map(value => [value.key, value.origin]));
   const selectedEntries = visibleEntries.filter((entry) => canSelectWorktreeForCleanup(entry) && selectionIndex.has(entryKey(entry)));
 
+  const viewport = useRef(new Set<string>());
+  const selectedPaths = selectedEntries.map(entry => entry.path).join("\0");
+  const activeList = open && view === "list" && !spaceEntries;
+  const observedRows = activeList ? entriesByRepo.flatMap(([common, rows]) =>
+    searchDisclosure.expanded(common, !collapsed.includes(common)) ? rows.map(entry => entry.path) : []
+  ).join("\0") : "";
+  const measuring = Boolean(inventory?.measuring || scanning);
+  useEffect(() => {
+    if (!open || typeof IntersectionObserver === "undefined") return;
+    const visible = viewport.current;
+    visible.clear();
+    const picks = selectedPaths ? selectedPaths.split("\0").slice(0, 256) : [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const send = () => {
+      if (measuring) void window.agentEnv.prioritizeWorktrees?.([...visible].slice(0, 256), picks).catch(() => {});
+    };
+    if (!activeList) {
+      if (view === "detail" && detail) visible.add(detail.path);
+      send();
+      return;
+    }
+    const observer = new IntersectionObserver(records => {
+      for (const record of records) {
+        const path = (record.target as HTMLElement).dataset.worktreePath!;
+        if (record.isIntersecting) visible.add(path);
+        else visible.delete(path);
+      }
+      clearTimeout(timer);
+      timer = setTimeout(send, 60);
+    });
+    document.querySelectorAll(".worktree-dialog__identity[data-worktree-path]").forEach(node => observer.observe(node));
+    if (!observedRows) send();
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, [open, activeList, observedRows, ignoredExpanded, selectedPaths, view, detailKey, measuring]);
+  useEffect(() => {
+    if (open && measuring) return () => { void window.agentEnv.prioritizeWorktrees?.([], []).catch(() => {}); };
+  }, [open, measuring]);
+
   const addLocation = async () => {
     beginAction();
     setError("");
@@ -536,8 +574,13 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
   const review = (entry: WorktreeEntry) => {
     setTitles([]); setDetail(entry); setGitDetailsExpanded(false); setError(""); setView("detail");
   };
-  const openSpace = (scope?: string) => setSpaceEntries((inventory?.entries ?? [])
-    .filter(row => canInspect(row) && (!scope || row.commonDir === scope)));
+  const openSpace = (scope?: string) => {
+    const priority = (row: WorktreeEntry) => viewport.current.has(row.path) ? 0 :
+      selectionIndex.has(entryKey(row)) ? 1 : row.state === "kept" ? 3 : 2;
+    setSpaceEntries((inventory?.entries ?? [])
+      .filter(row => canInspect(row) && (!scope || row.commonDir === scope))
+      .sort((a, b) => priority(a) - priority(b) || (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0)));
+  };
   const toolbar = <CatalogToolbar aria-label={t("Worktrees")}
         search={<SearchField label={t("Search Worktrees")} placeholder={t("Search")} value={query} onChange={(event) => { setQuery(event.target.value); setSelected([]); }} />}
         controls={<>
@@ -619,7 +662,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
               onContextMenu={(event) => { if (busy || (!canInspect(entry) && !canSelectWorktreeForCleanup(entry))) return; event.preventDefault(); setContext({ entry, x: event.clientX, y: event.clientY, returnFocus: event.currentTarget.querySelector<HTMLElement>("button") ?? event.currentTarget }); }}
               key={entryKey(entry)} density="compact" appearance="plain" icon={entry.locked ? <LockKeyhole size={16} /> : <FolderGit2 size={16} />}
               title={<TextAction title={[entry.path, entry.branch ? `${t("Branch")}: ${entry.branch}` : entry.head].filter(Boolean).join("\n")} onClick={() => review(entry)}>{nameFromPath(entry.path)}</TextAction>}
-              description={<span className="worktree-dialog__identity"><span className="selectable" title={entry.path}>{worktreeDisplayPath(entry)}</span>
+              description={<span className="worktree-dialog__identity" data-worktree-path={entry.path}><span className="selectable" title={entry.path}>{worktreeDisplayPath(entry)}</span>
                 {entry.branch && entry.branch !== nameFromPath(entry.path) ? <span title={entry.branch}>{entry.branch}</span> : null}</span>}
               metadata={entry.main ? undefined : <span className="worktree-dialog__metrics">
                 {scanning && inventory?.scanDelta && entry.sizeBytes === undefined ? null : entry.measurementPending ? <InteractiveStatus size="metadata" label={t("Measuring size...")} /> : <>

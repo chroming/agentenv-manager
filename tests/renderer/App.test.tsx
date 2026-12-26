@@ -426,6 +426,7 @@ const installApi = (overrides: Partial<AgentEnvApi> = {}) => {
     cancelArtifactScan: vi.fn(),
     deleteWorktreeArtifact: vi.fn(),
     onArtifactFound: vi.fn(() => () => {}),
+    prioritizeWorktrees: vi.fn().mockResolvedValue(undefined),
     inspectWorktreeArtifacts: vi.fn().mockResolvedValue([]),
     trashWorktreeArtifact: vi.fn().mockResolvedValue(undefined),
     setWorktreeKeep: vi.fn().mockResolvedValue(undefined),

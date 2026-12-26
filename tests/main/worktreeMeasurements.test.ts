@@ -23,6 +23,20 @@ it("publishes optional metrics without changing cleanup eligibility or resetting
   queue.cancel(); await queue.drain();
 });
 
+it("reprioritizes waiting work without restarting either active worker", async () => {
+  const queue = createWorktreeMeasurements(new Map(), async () => {});
+  const entries = ["first", "second", "later", "large", "kept", "selected", "visible"].map(path => ({
+    ...inventory.entries[0], path, sizeBytes: path === "large" ? 100 : undefined,
+    keptReason: path === "kept" ? "keep" : undefined
+  }));
+  const measure = vi.spyOn(snapshot, "measureWorktreeTree").mockResolvedValue({ sizeBytes: 1 });
+  queue.prioritize(["first", "second"], []);
+  queue.start(queue.prepare({ ...inventory, entries }, false));
+  queue.prioritize(["visible"], ["selected"]);
+  await vi.waitFor(() => expect(measure).toHaveBeenCalledTimes(entries.length));
+  expect(measure.mock.calls.map(([path]) => path)).toEqual(["first", "second", "visible", "selected", "large", "later", "kept"]);
+});
+
 it("ignores a measurement that completes after cleanup or a newer scan cancelled it", async () => {
   let finish!: (value: { sizeBytes: number }) => void;
   vi.spyOn(snapshot, "measureWorktreeTree").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));

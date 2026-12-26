@@ -295,6 +295,12 @@ export const registerIpcHandlers = ({
     deviceStore: remoteDeviceStore,
     sshTransport
   });
+  // Scroll hints have no filesystem authority and should not fill diagnostic logs.
+  ipcMain.handle("worktrees:prioritize", (_event, visible, selected) => {
+    const hints = (input: unknown): string[] => Array.isArray(input)
+      ? input.slice(0, 256).filter(path => typeof path === "string") : [];
+    worktreeService.prioritizeMeasurements(hints(visible), hints(selected));
+  });
   registerWorktreeIpc({ diagnosticHandle, handleMutation }, worktreeService, diagnostics);
   const history = createEnvironmentHistory(paths);
   registerAgentIpc({ diagnosticHandle, handleMutation }, {

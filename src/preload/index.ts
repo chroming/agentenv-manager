@@ -107,7 +107,8 @@ const api: AgentEnvApi = {
   worktreeRepositoryLinks: () => ipcRenderer.invoke("worktrees:repository-links"),
   worktreeChangedPaths: (common, path) => ipcRenderer.invoke("worktrees:changed-paths", common, path),
   worktreeCommitTime: (common, path, head) => ipcRenderer.invoke("worktrees:commit-time", common, path, head),
-  inspectWorktreeArtifacts: (commonDir, path, request) => ipcRenderer.invoke("worktrees:artifacts", commonDir, path, request),
+  prioritizeWorktrees: (visible, selected) => ipcRenderer.invoke("worktrees:prioritize", visible, selected),
+  inspectWorktreeArtifacts: (commonDir, path, request, force) => ipcRenderer.invoke("worktrees:artifacts", commonDir, path, request, force),
   cancelArtifactScan: request => ipcRenderer.invoke("worktrees:cancel-artifacts", request),
   onArtifactFound: callback => {
     const listener = (_event: Electron.IpcRendererEvent, request: string, row: import("../shared/worktrees").WorktreeArtifact) => callback(request, row);

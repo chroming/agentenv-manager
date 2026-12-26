@@ -430,7 +430,13 @@ AEM backup. Worktree-level selection includes only recommended folders; select
 manual items individually. Permanent cleanup must match the reviewed snapshot
 and remove only verified entries, never recursively erase late arrivals.
 Logical bytes, estimated savings and observed free space differ.
-Normal inventory, measurements and cleanup never trigger artifact analysis.
+Background measurement may share generated-directory metadata with the space
+preview, never cleanup authority. Keep bounded summaries in memory for at most
+two minutes of reuse, validate every descendant directory before reuse and
+rescan changed subtrees. In-place edits can leave directory timestamps unchanged;
+explicit refresh bypasses these summaries and removal always verifies live files.
+Prioritize visible and selected rows without interrupting active work. Normal
+inventory and measurements never run Git artifact eligibility checks or AI.
 
 Changing roots or removing/restoring worktrees invalidates cached inventory. Keep and
 integration decisions invalidate freshness without requiring directory rediscovery.

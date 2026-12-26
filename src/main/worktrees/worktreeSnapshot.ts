@@ -25,7 +25,9 @@ const countedProgress = (step: WorktreeFileProgress["step"], callback?: FileProg
   };
 };
 
-type TreeMetrics = { sizeBytes: number; allocatedBytes?: number; modifiedAt?: string; sourceAt?: string };
+import type { DirectorySummary } from "./artifactTree.mjs";
+
+type TreeMetrics = { summaries?: DirectorySummary[]; sizeBytes: number; allocatedBytes?: number; modifiedAt?: string; sourceAt?: string };
 
 // Each measurement lane owns one worker for the duration of its queue.
 export function createWorktreeMeter() {
@@ -34,7 +36,7 @@ export function createWorktreeMeter() {
     void worker?.terminate();
     worker = undefined;
   };
-  const measure = (root: string, signal?: AbortSignal) => new Promise<TreeMetrics | undefined>((resolve, reject) => {
+  const measure = (root: string, signal?: AbortSignal, prior?: DirectorySummary[]) => new Promise<TreeMetrics | undefined>((resolve, reject) => {
     signal?.throwIfAborted();
     const current = worker ??= new Worker(new URL("./worktreeMetricsWorker.mjs", import.meta.url), { execArgv: [] });
     const finish = (value?: TreeMetrics) => {
@@ -52,14 +54,18 @@ export function createWorktreeMeter() {
     current.once("message", finish);
     current.once("error", stop);
     current.once("exit", stop);
-    current.postMessage(root);
+    current.postMessage({ root, prior });
   });
   return { measure, close };
 }
 
-export const measureWorktreeTree = async (root: string, signal?: AbortSignal, lane?: ReturnType<typeof createWorktreeMeter>) => {
+export const measureWorktreeTree = async (root: string, signal?: AbortSignal, lane?: ReturnType<typeof createWorktreeMeter>, prior?: DirectorySummary[]) => {
   const meter = lane ?? createWorktreeMeter();
-  try { return await meter.measure(root, signal); }
+  try {
+    const value = await meter.measure(root, signal, prior);
+    if (value && !value.summaries?.length) delete value.summaries;
+    return value;
+  }
   finally { if (!lane) meter.close(); }
 };
 

@@ -28,7 +28,7 @@ export const registerWorktreeIpc = (
   diagnosticHandle("worktrees:commit-time", (_event, common, path, head) =>
     service.commitTime(String(common), String(path), String(head)));
   const inspections = new Map<string, AbortController>();
-  diagnosticHandle("worktrees:artifacts", async (event, common, path, request) => {
+  diagnosticHandle("worktrees:artifacts", async (event, common, path, request, force) => {
     const id = z.string().uuid().optional().parse(request);
     if (!id) return service.inspectArtifacts(z.string().parse(common), z.string().parse(path));
     const key = event.sender.id + ":" + id;
@@ -37,7 +37,7 @@ export const registerWorktreeIpc = (
     try {
       return await service.inspectArtifacts(z.string().parse(common), z.string().parse(path), controller.signal, row => {
         if (!event.sender.isDestroyed()) event.sender.send("worktrees:artifact-found", id, row);
-      });
+      }, force === true);
     } catch (error) {
       if (controller.signal.aborted) return [];
       throw error;

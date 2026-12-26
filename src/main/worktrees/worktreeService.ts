@@ -184,6 +184,7 @@ export interface WorktreeService {
   repositoryLinks(): Promise<Array<{ root: string; paths: string[] }>>;
   changedPaths(common: string, path: string): Promise<string[] | undefined>;
   commitTime(common: string, path: string, head: string): Promise<string | undefined>;
+  prioritizeMeasurements: ReturnType<typeof createWorktreeMeasurements>["prioritize"];
   inspectArtifacts: ReturnType<typeof createArtifactReview>["preview"];
   trashArtifact: ReturnType<typeof createArtifactReview>["trash"];
   onInventoryChanged(listener: (inventory: WorktreeInventory) => void): () => void;
@@ -544,7 +545,7 @@ export const createWorktreeService = ({
       .catch(error => { if (isMissingFileError(error)) return resolve(path); throw error; })));
     // Keep evidence from this live registration even when a mutation invalidates the UI inventory.
     discovered.add(discoveredKey(common, root));
-    return { runner, protectedPaths: [...protectedPaths, ...canonical].filter(path =>
+    return { runner, summary: (path: string) => measurementQueue.summary(root, path), protectedPaths: [...protectedPaths, ...canonical].filter(path =>
       path !== root && isWithin(root, path)) };
   });
   const service: WorktreeService = {
@@ -572,7 +573,11 @@ export const createWorktreeService = ({
       const when = Date.parse(result.stdout.trim());
       return Number.isFinite(when) ? new Date(when).toISOString() : undefined;
     },
-    inspectArtifacts: artifacts.preview,
+    prioritizeMeasurements: measurementQueue.prioritize,
+    inspectArtifacts(common, root, signal, emit, force) {
+      if (force) measurementQueue.forget(root);
+      return artifacts.preview(common, root, signal, emit, force);
+    },
     trashArtifact: artifacts.trash,
     dispose: async () => {
       disposed = true;
@@ -1445,6 +1450,7 @@ export const createWorktreeService = ({
     }
     if (!keepDisplay) {
       measurements.clear();
+      measurementQueue.clear();
       lastDiscoveryAt = 0;
     }
     return operation(...args);

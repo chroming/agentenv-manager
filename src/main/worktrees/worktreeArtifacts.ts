@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { GitCommandRunner } from "../skillSources/gitCommandRunner";
 import type { ArtifactKind, WorktreeArtifact } from "../../shared/worktrees";
 import { removeArtifact } from "./worktreeRemovalProcess";
-import { scanArtifact } from "./artifactTree.mjs";
+import { marker, scanArtifact, type DirectorySummary } from "./artifactTree.mjs";
 
 const fs: typeof nativeFs = process.versions.electron ? createRequire(import.meta.url)("original-fs").promises : nativeFs;
 const { lstat, realpath, statfs } = fs;
@@ -51,13 +51,36 @@ const hasMarker = async (base: string, names: string[]) => {
   return !names.length;
 };
 
-type Context = { runner: GitCommandRunner; protectedPaths: string[] };
+// Reuse for display only. Trash and permanent removal both verify the full tree.
+async function previewInfo(part: DirectorySummary | undefined, device: bigint, signal?: AbortSignal) {
+  if (!part || part.info.device !== String(device)) return;
+  // Verify parents before their descendants in case a folder became a symlink.
+  const levels = new Map<number, typeof part.directories>();
+  for (const item of part.directories) {
+    const depth = item[0].split(sep).length;
+    if (!levels.has(depth)) levels.set(depth, []);
+    levels.get(depth)!.push(item);
+  }
+  for (const level of levels.values()) {
+    for (let i = 0; i < level.length; i += 32) {
+      signal?.throwIfAborted();
+      const matches = await Promise.all(level.slice(i, i + 32).map(async ([path, stamp]) => {
+        const info = await lstat(path, { bigint: true }).catch(() => undefined);
+        return info?.isDirectory() && marker(info) === stamp;
+      }));
+      if (!matches.every(Boolean)) return;
+    }
+  }
+  return part.info;
+}
+
+type Context = { summary?: (path: string) => DirectorySummary | undefined; runner: GitCommandRunner; protectedPaths: string[] };
 export const createArtifactReview = (validate: (common: string, root: string) => Promise<Context>) => {
   const tickets = new Map<string, { common: string; root: string; name: string; digest: string; expires: number }>();
   const inspect = async (common: string, root: string, only?: string, signal?: AbortSignal,
-    emit?: (row: WorktreeArtifact) => void, permanent = false) => {
+    emit?: (row: WorktreeArtifact) => void, permanent = false, force = false) => {
     signal?.throwIfAborted();
-    const { runner, protectedPaths } = await validate(common, root);
+    const { runner, protectedPaths, summary } = await validate(common, root);
     const git = async (...args: string[]) => (await runner.run(["--literal-pathspecs", "-c", "core.fsmonitor=false", ...args],
       { cwd: root, timeoutMs: 8000, signal, maxOutputBytes: 4194304, env: { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" } })).stdout;
     const [top, gitDir, ...extra] = (await git("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")).trimEnd().split("\n");
@@ -79,6 +102,9 @@ export const createArtifactReview = (validate: (common: string, root: string) =>
       if (!rule || (only && only !== name) || isAbsolute(name) || parts.some(p => !p || p === "." || p === ".." || rules.has(p))) continue;
       candidates.push(name);
     }
+    const cached = !only && !force ? summary : undefined;
+    const priority = (name: string) => cached?.(join(root, name))?.info.sizeBytes ?? (name.split("/").at(-1) === "node_modules" ? 1 : 0);
+    candidates.sort((a, b) => priority(b) - priority(a));
     // A path may still be present in HEAD after a staged deletion. Check both
     // trees, splitting mixed batches so a single protected path cannot hide peers.
     const eligible = async (names: string[]): Promise<string[]> => {
@@ -123,7 +149,7 @@ export const createArtifactReview = (validate: (common: string, root: string) =>
               return { rows, info: { inode: String(current.ino), device: String(device), digest: undefined } };
             continue;
           }
-          const info = await scanArtifact(fs, path, device, signal);
+          const info = await previewInfo(cached?.(path), device, signal) ?? await scanArtifact(fs, path, device, signal);
           if (!info || await realpath(path) !== path) continue;
           if (only) return { rows, info };
           const token = randomUUID();
@@ -141,13 +167,13 @@ export const createArtifactReview = (validate: (common: string, root: string) =>
     return { rows };
   };
   return {
-    async preview(common: string, root: string, signal?: AbortSignal, emit?: (row: WorktreeArtifact) => void) {
+    async preview(common: string, root: string, signal?: AbortSignal, emit?: (row: WorktreeArtifact) => void, force = false) {
       for (const [key, value] of tickets) {
         // Map iteration follows issuance order; live tickets need no repeated scan.
         if (value.expires >= Date.now()) break;
         tickets.delete(key);
       }
-      return (await inspect(common, root, undefined, signal, emit)).rows;
+      return (await inspect(common, root, undefined, signal, emit, false, force)).rows;
     },
     async trash(token: string, move: (path: string) => Promise<void>, permanent = false) {
       const ticket = tickets.get(token);

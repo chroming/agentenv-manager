@@ -62,6 +62,45 @@ const fixture = async (workspaces: string[] = []) => {
   return { root, repo, linked, runner, service };
 };
 
+// Run separately with AEM_WORKTREE_BENCH=1. Timing is informational; byte counts are not.
+it.runIf(process.env.AEM_WORKTREE_BENCH === "1")("benchmarks incremental space review on 24 linked trees", async () => {
+  const { root, linked, service, repo } = await fixture();
+  for (let i = 0; i < 23; i++)
+    await run("git", ["-C", repo, "worktree", "add", "-qb", "peer" + i, join(root, "w" + i)]);
+  const modules = join(linked, "node_modules");
+  await mkdir(modules);
+  await writeFile(join(modules, ".modules.yaml"), "generated");
+  await writeFile(join(linked, "package.json"), "{}");
+  await writeFile(join(linked, ".gitignore"), "node_modules/\n");
+  for (let i = 0; i < 1000; i++) {
+    const dir = join(modules, "lib" + i);
+    await mkdir(dir);
+    await Promise.all(Array.from({ length: 100 }, (_, j) => writeFile(join(dir, j + ".js"), "test")));
+  }
+  const bench = async (label: string, bytes: number, moduleBytes: number) => {
+    const start = performance.now();
+    const inventory = await service.inventory(label === "cold" ? undefined : "background");
+    const scanned = performance.now();
+    while ((await service.cachedInventory()).inventory?.measuring) await new Promise(resolve => setTimeout(resolve, 5));
+    const measured = performance.now();
+    const row = (await service.cachedInventory()).inventory!.entries.find(entry => entry.path === linked)!;
+    const rows = await service.inspectArtifacts(row.commonDir, linked);
+    console.info(label, { scanMs: Math.round(scanned - start), measureMs: Math.round(measured - scanned),
+      previewMs: Math.round(performance.now() - measured) });
+    expect(inventory.entries).toHaveLength(25);
+    expect(row.sizeBytes).toBe(bytes);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].sizeBytes).toBe(moduleBytes);
+  };
+  await bench("cold", 400030, 400009);
+  for (let i = 0; i < 3; i++) {
+    await writeFile(join(linked, "README.md"), "change-" + i + "!".repeat(i));
+    await bench("source edit", 400033 + i, 400009);
+  }
+  await writeFile(join(modules, "lib200", "added.js"), "abc");
+  await bench("dependency edit", 400038, 400012);
+}, 120000);
+
 describe("worktree inventory and cleanup", () => {
   it("expires a temporary exclusion without changing a permanent decision", async () => {
     const { linked, service } = await fixture();
@@ -75,6 +114,41 @@ describe("worktree inventory and cleanup", () => {
     await service.setKeep(entry.commonDir, linked, "Kept by user");
     expect((await read())?.keptReason).toBe("Kept by user");
   });
+  it("shares generated metrics privately but never authorizes cleanup with cached file stamps", async () => {
+    const { linked, service } = await fixture();
+    const dep = join(linked, "node_modules", "dep");
+    await mkdir(dep, { recursive: true });
+    await writeFile(join(linked, ".gitignore"), "node_modules/\n");
+    await writeFile(join(linked, "package.json"), "{}");
+    await writeFile(join(linked, "node_modules", ".modules.yaml"), "lock");
+    const file = join(dep, "example.js");
+    await writeFile(file, "abc");
+    const scan = async (mode?: "background") => {
+      await service.inventory(mode);
+      const row = (await measuredInventory(service)).entries.find(entry => entry.path === linked)!;
+      expect(row).not.toHaveProperty("summaries");
+      return row;
+    };
+    const { commonDir, sizeBytes } = await scan();
+    const measure = vi.spyOn(snapshot, "measureWorktreeTree");
+    await writeFile(join(linked, "README.md"), "update");
+    expect((await scan("background")).sizeBytes).toBe(sizeBytes! + 1);
+    expect(measure.mock.calls[0][3]?.[0]?.path).toBe(join(linked, "node_modules"));
+    const [trash, permanent] = await Promise.all([service.inspectArtifacts(commonDir, linked), service.inspectArtifacts(commonDir, linked)]);
+    expect(trash[0].sizeBytes).toBe(7);
+    await writeFile(file, "keep me");
+    const move = vi.fn();
+    await expect(service.trashArtifact(trash[0].token, move)).rejects.toThrow(/changed/);
+    await expect(service.trashArtifact(permanent[0].token, move, true)).rejects.toThrow(/changed/);
+    expect(move).not.toHaveBeenCalled();
+    expect(await readFile(file, "utf8")).toBe("keep me");
+    expect((await service.inspectArtifacts(commonDir, linked, undefined, undefined, true))[0].sizeBytes).toBe(11);
+    await writeFile(join(dep, "added"), "new");
+    expect((await scan("background")).sizeBytes).toBe(sizeBytes! + 8);
+    await scan();
+    expect(measure.mock.calls.at(-1)?.[3]).toEqual([]);
+  });
+
   it("checks protected descendants independently, never suggests secrets or tracked build files", async () => {
     const workspaces: string[] = [];
     const { service, linked } = await fixture(workspaces);
