@@ -433,7 +433,10 @@ Logical bytes, estimated savings and observed free space differ.
 Background measurement may share generated-directory metadata with the space
 preview, never cleanup authority. Keep bounded summaries in memory for at most
 two minutes of reuse, validate every descendant directory before reuse and
-rescan changed subtrees. In-place edits can leave directory timestamps unchanged;
+rescan direct contents of changed directories only. Reuse never renews the
+original expiry. Sensitive entries exclude their generated tree from cleanup
+but do not interrupt measurement. Discovery reads at most eight directories
+per batch, retaining separate bounds for Git checks. In-place edits can leave directory timestamps unchanged;
 explicit refresh bypasses these summaries and removal always verifies live files.
 Prioritize visible and selected rows without interrupting active work. Normal
 inventory and measurements never run Git artifact eligibility checks or AI.

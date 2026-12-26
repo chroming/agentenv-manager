@@ -1,4 +1,4 @@
-import { marker, scanArtifact } from "./artifactTree.mjs";
+import { scanArtifact } from "./artifactTree.mjs";
 import { parentPort } from "node:worker_threads";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -10,27 +10,25 @@ const generated = /^(?:\.git|node_modules|\.next|\.turbo|\.venv|target|dist|buil
 // file. Never follow links or inspect file contents, including ASAR archives.
 // Only generated subtrees get short-lived metadata summaries. Keep identity
 // stamps for every directory, not all file names, and never follow symlinks.
-function unchanged(summary) {
-  if (!summary || Date.now() - summary.at >= 120000 || Date.now() < summary.at) return false;
-  try {
-    return summary.directories.every(([path, stamp]) => {
-      const info = fs.lstatSync(path, { bigint: true });
-      return info.isDirectory() && marker(info) === stamp;
-    });
-  } catch { return false; }
-}
-
-async function summarize(path, device) {
-  const directories = [], links = new Map();
+async function summarize(path, device, old, budget) {
+  const directories = [], links = [], prior = new Map();
   let modified = 0, allocated = 0;
-  const at = Date.now();
-  const info = await scanArtifact(fs, path, device, undefined, false, (file, stat, stamp) => {
-    if (stat.isDirectory()) { directories.push([file, stamp]); return; }
-    modified = Math.max(modified, Number(stat.mtimeNs) / 1e6);
-    if (stat.nlink > 1n) links.set(stat.dev + ":" + stat.ino, Number(stat.blocks) * 512);
-    else allocated += Number(stat.blocks) * 512;
-  });
-  return info && { at, path, info, directories, modified, allocated, links: [...links] };
+  const now = Date.now();
+  const reuse = old && now >= old.at && now - old.at < 120000;
+  if (reuse) for (const [dir, , part] of old.directories) prior.set(dir, part);
+  const meter = {
+    prior, excluded: false,
+    include(dir, part) {
+      allocated += part.allocated;
+      modified = Math.max(modified, part.modified);
+      for (const link of part.links) links.push(link);
+      budget -= 1 + part.links.length;
+      if (budget >= 0) directories.push([dir, part.stamp, part]);
+    }
+  };
+  const info = await scanArtifact(fs, path, device, undefined, false, meter);
+  return info && { at: reuse ? old.at : now, path, info, directories, modified, allocated, links,
+    excluded: meter.excluded || directories.some(([, , part]) => part.excluded), cacheable: budget >= 0 };
 }
 
 async function measure({root, prior = []}) {
@@ -52,7 +50,7 @@ async function measure({root, prior = []}) {
       if (stat.isDirectory()) {
         if (!output && generated.test(name) && name !== ".git") {
           const old = saved.get(next);
-          const part = unchanged(old) ? old : await summarize(next, device).catch(() => undefined);
+          const part = await summarize(next, device, old, budget).catch(() => undefined);
           if (part) {
             sizeBytes += part.info.sizeBytes;
             allocatedBytes += part.allocated;
@@ -61,7 +59,7 @@ async function measure({root, prior = []}) {
               if (!links.has(key)) { links.add(key); allocatedBytes += bytes; }
             }
             budget -= part.directories.length + part.links.length;
-            if (budget >= 0) summaries.push(part);
+            if (part.cacheable && budget >= 0) summaries.push(part);
             continue;
           }
         }

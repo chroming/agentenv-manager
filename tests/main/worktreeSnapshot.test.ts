@@ -121,6 +121,32 @@ it("reports the newest local file mtime, including ignored files but excluding G
   expect(await measureWorktreeTree(empty)).toEqual({ sizeBytes: 0, modifiedAt: undefined });
 });
 
+it("reuses protected directory metrics without sharing cleanup eligibility or counting hardlinks twice", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aem-metrics-only-"));
+  roots.push(root);
+  const dir = join(root, "node_modules");
+  const source = join(dir, "a", "file");
+  await mkdir(join(dir, "a"), { recursive: true });
+  await mkdir(join(dir, "b"));
+  await writeFile(source, "keep");
+  await link(source, join(dir, "b", "alias"));
+  await writeFile(join(dir, "b", ".env"), "protected");
+  const first = await measureWorktreeTree(root);
+  expect(first?.summaries?.[0].excluded).toBe(true);
+  expect(first?.sizeBytes).toBe(17);
+  if (process.platform !== "win32") {
+    expect(first?.allocatedBytes).toBe(((await lstat(source)).blocks + (await lstat(join(dir, "b", ".env"))).blocks) * 512);
+  }
+  await writeFile(join(dir, "a", "new"), "extra");
+  const updated = await measureWorktreeTree(root, undefined, undefined, first!.summaries);
+  const fresh = await measureWorktreeTree(root);
+  expect(updated?.sizeBytes).toBe(22);
+  expect(updated?.allocatedBytes).toBe(fresh?.allocatedBytes);
+  expect(updated?.summaries?.[0].info.digest).toBe(fresh?.summaries?.[0].info.digest);
+  expect(updated?.summaries?.[0].excluded).toBe(true);
+  expect(updated?.summaries?.[0].at).toBe(first?.summaries?.[0].at);
+});
+
 it("expires generated metrics even when an in-place write leaves directory stamps unchanged", async () => {
   const root = await mkdtemp(join(tmpdir(), "aem-generated-"));
   roots.push(root);

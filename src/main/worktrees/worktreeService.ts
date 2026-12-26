@@ -881,22 +881,37 @@ export const createWorktreeService = ({
           }
         }
         let cursor = 0;
-        // Advance each location in turn, preserving breadth-first order within it.
+        // Read ahead across roots, but serialize admission to the bounded Git lanes.
+        const readCandidate = async (index: number, current: string) => {
+          try {
+            const canonical = await realpath(current);
+            controller.signal.throwIfAborted();
+            if (isWithin(canonicalDataRoot, canonical) || visited.has(canonical)) return;
+            if (++count > MAX_DIRECTORIES) {
+              if (count === MAX_DIRECTORIES + 1)
+                issues.push(`${scanRoots[index]}: Repository discovery reached the directory limit at ${current}. Add a narrower scan location. Registered Worktrees from discovered repositories are already included.`);
+              return;
+            }
+            visited.add(canonical);
+            return { canonical, current, queue: queues[index], directory: await readOnce(canonical) };
+          } catch (error) {
+            controller.signal.throwIfAborted();
+            issues.push(`${current}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        };
         while (queues.some(queue => queue.length) || discovery.size) {
           controller.signal.throwIfAborted();
           if (!queues.some(queue => queue.length)) { await Promise.race(discovery); continue; }
-          const queue = queues[cursor++ % queues.length];
-          if (!queue.length) continue;
-          const current = queue.shift()!;
-          try {
-            const canonical = await realpath(current);
-            if (isWithin(canonicalDataRoot, canonical) || visited.has(canonical)) continue;
-            if (++count > MAX_DIRECTORIES) {
-              issues.push(`${scanRoots[(cursor - 1) % queues.length]}: Repository discovery reached the directory limit at ${current}. Add a narrower scan location. Registered Worktrees from discovered repositories are already included.`);
-              break;
-            }
-            visited.add(canonical);
-            const directory = await readOnce(canonical);
+          const batch = [];
+          while (batch.length < 8 && queues.some(queue => queue.length)) {
+            const index = cursor++ % queues.length;
+            const current = queues[index].shift();
+            if (current) batch.push(readCandidate(index, current));
+          }
+          for (const result of await Promise.all(batch)) {
+            controller.signal.throwIfAborted();
+            if (!result) continue;
+            const { canonical, current, queue, directory } = result;
             const descend = () => { for (const child of directory.folders) queue.push(child); };
             if (!directory.git) { descend(); continue; }
             await scheduleDiscovery(async () => {
@@ -926,10 +941,8 @@ export const createWorktreeService = ({
                 descend();
               }
             });
-          } catch (error) {
-            controller.signal.throwIfAborted();
-            issues.push(`${current}: ${error instanceof Error ? error.message : String(error)}`);
           }
+          if (count > MAX_DIRECTORIES) break;
         }
         controller.signal.throwIfAborted();
         await Promise.all(discovery);

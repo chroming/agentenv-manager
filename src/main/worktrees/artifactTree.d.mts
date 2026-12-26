@@ -4,8 +4,13 @@ export function removeReviewed(fs: typeof import("node:fs/promises"), request: {
   path: string; inode: string; device: string; artifactDigest: string
 }): Promise<void>;
 export function marker(info: import("node:fs").BigIntStats): string;
+type DirectoryMetrics = {
+  stamp: string; children: string[]; excluded: boolean; size: number; estimated: number; manual: boolean;
+  allocated: number; modified: number; links: [string, number][]; count: number; digest: string;
+};
 export type DirectorySummary = {
-  at: number; path: string; directories: [string, string][]; modified: number;
+  excluded: boolean;
+  at: number; path: string; directories: [string, string, DirectoryMetrics][]; modified: number;
   allocated: number; links: [string, number][];
   info: NonNullable<Awaited<ReturnType<typeof scanArtifact>>>;
 };

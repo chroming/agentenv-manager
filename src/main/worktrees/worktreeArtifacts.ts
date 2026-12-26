@@ -71,7 +71,8 @@ async function previewInfo(part: DirectorySummary | undefined, device: bigint, s
       if (!matches.every(Boolean)) return;
     }
   }
-  return part.info;
+  // A protected folder can still have an accurate size, never a cleanup ticket.
+  return part.excluded ? null : part.info;
 }
 
 type Context = { summary?: (path: string) => DirectorySummary | undefined; runner: GitCommandRunner; protectedPaths: string[] };
@@ -149,7 +150,9 @@ export const createArtifactReview = (validate: (common: string, root: string) =>
               return { rows, info: { inode: String(current.ino), device: String(device), digest: undefined } };
             continue;
           }
-          const info = await previewInfo(cached?.(path), device, signal) ?? await scanArtifact(fs, path, device, signal);
+          const previous = await previewInfo(cached?.(path), device, signal);
+          if (previous === null) continue;
+          const info = previous ?? await scanArtifact(fs, path, device, signal);
           if (!info || await realpath(path) !== path) continue;
           if (only) return { rows, info };
           const token = randomUUID();

@@ -101,6 +101,26 @@ it.runIf(process.env.AEM_WORKTREE_BENCH === "1")("benchmarks incremental space r
   await bench("dependency edit", 400038, 400012);
 }, 120000);
 
+it.runIf(process.env.AEM_WORKTREE_BENCH === "1")("benchmarks broad directory discovery", async () => {
+  const { root, repo, linked, service } = await fixture();
+  for (let i = 0; i < 60; i++) {
+    await Promise.all(Array.from({ length: 40 }, (_, j) =>
+      mkdir(join(root, "group" + i, "container" + j), { recursive: true })));
+  }
+  const nested = join(root, "group52", "container35", "checkout");
+  await run("git", ["-C", repo, "worktree", "add", "-qb", "nested", nested]);
+  const times = [];
+  for (let i = 0; i < 5; i++) {
+    const start = performance.now();
+    const result = await service.inventory();
+    times.push(Math.round(performance.now() - start));
+    expect(result.incomplete).toBe(false);
+    expect(result.entries.map(entry => entry.path).sort()).toEqual([linked, nested, repo].sort());
+    await measuredInventory(service);
+  }
+  console.info("Broad discovery (ms)", times);
+}, 60000);
+
 describe("worktree inventory and cleanup", () => {
   it("expires a temporary exclusion without changing a permanent decision", async () => {
     const { linked, service } = await fixture();
@@ -147,6 +167,28 @@ describe("worktree inventory and cleanup", () => {
     expect((await scan("background")).sizeBytes).toBe(sizeBytes! + 8);
     await scan();
     expect(measure.mock.calls.at(-1)?.[3]).toEqual([]);
+  });
+
+  it("keeps protected packages in size metrics but out of incremental cleanup", async () => {
+    const { service, linked } = await fixture();
+    const dir = join(linked, "node_modules");
+    await mkdir(join(dir, "pkg"), { recursive: true });
+    await writeFile(join(linked, ".gitignore"), "node_modules/\n");
+    await writeFile(join(linked, "package.json"), "{}");
+    await writeFile(join(dir, ".modules.yaml"), "lock");
+    await service.inventory();
+    const first = (await measuredInventory(service)).entries.find(row => row.path === linked)!;
+    const [item] = await service.inspectArtifacts(first.commonDir, linked);
+    const file = join(dir, "pkg", ".env");
+    await writeFile(file, "keep");
+    await service.inventory("background");
+    const after = (await measuredInventory(service)).entries.find(row => row.path === linked)!;
+    expect(after.sizeBytes).toBe(first.sizeBytes! + 4);
+    expect(await service.inspectArtifacts(first.commonDir, linked)).toEqual([]);
+    const move = vi.fn();
+    await expect(service.trashArtifact(item.token, move, true)).rejects.toThrow(/changed/);
+    expect(move).not.toHaveBeenCalled();
+    expect(await readFile(file, "utf8")).toBe("keep");
   });
 
   it("checks protected descendants independently, never suggests secrets or tracked build files", async () => {
