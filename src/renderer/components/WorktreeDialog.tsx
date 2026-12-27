@@ -3,7 +3,7 @@ import {
   HardDrive, FolderSearch, History, LoaderCircle, LockKeyhole, Maximize2, Minimize2, Plus,
   RotateCcw, Trash2, X, Eye, EyeOff, Info
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import type {
   WorktreeEntry, WorktreeInventory, WorktreeRecoveryRecord, WorktreeOperationProgress, WorktreeDisposalMode
 } from "../../shared/worktrees";
@@ -48,6 +48,62 @@ function Reasons({ labels }: { labels: string[] }) {
     <ul className="review-reasons">{[...new Set(labels)].map(label => <li key={label}>{label}</li>)}</ul>;
 }
 
+const canInspect = (row: WorktreeEntry) => !row.main && row.exists && !row.locked;
+type RowContext = { entry: WorktreeEntry; x: number; y: number; returnFocus: HTMLElement };
+type RowActions = {
+  review(entry: WorktreeEntry): void;
+  trash(entry: WorktreeEntry): void;
+  select(entry: WorktreeEntry, checked: boolean): void;
+  space(entry: WorktreeEntry): void;
+  context(value: RowContext): void;
+};
+
+const WorktreeRow = memo(function WorktreeRow({ entry, display, sort, scanning, busy, preparing, checked, generated, actions }: {
+  entry: WorktreeEntry; display: WorktreeEntry; sort: WorktreeSort; scanning: boolean; busy: boolean;
+  preparing: boolean; checked: boolean; generated?: string; actions: { current: RowActions };
+}) {
+  const { t } = useI18n();
+  const spaceLabel = t("Free up space");
+  const status = worktreeStatus(display);
+  const labels = display.reasonDetails?.map(reason => t(reason.message, reason.values)) ?? display.reasons.map(reason => t(reason));
+  const modifiedMetric = (entry: WorktreeEntry) => sort === "priority" ?
+    <CatalogSortMetric dateOnly kind="date" label={t("Worktree activity")} value={lastActivity(entry)}
+      detail={t("Local conversation or file change excluding common build folders. Not proof of inactivity.")} /> : <CatalogSortMetric dateOnly kind="date" label={t("Last modified")} value={entry.modifiedAt}
+    detail={t("Latest file modification time, excluding .git. Includes ignored files; not the last commit time.")} />;
+  return <ResourceRow
+    onContextMenu={(event) => { if (busy || (!canInspect(entry) && !canSelectWorktreeForCleanup(entry))) return; event.preventDefault(); actions.current.context({ entry, x: event.clientX, y: event.clientY, returnFocus: event.currentTarget.querySelector<HTMLElement>("button") ?? event.currentTarget }); }}
+    density="compact" appearance="plain" icon={entry.locked ? <LockKeyhole size={16} /> : <FolderGit2 size={16} />}
+    title={<TextAction title={[entry.path, entry.branch ? `${t("Branch")}: ${entry.branch}` : entry.head].filter(Boolean).join("\n")} onClick={() => actions.current.review(entry)}>{nameFromPath(entry.path)}</TextAction>}
+    description={<span className="worktree-dialog__identity" data-worktree-path={entry.path}><span className="selectable" title={entry.path}>{worktreeDisplayPath(entry)}</span>
+      {entry.branch && entry.branch !== nameFromPath(entry.path) ? <span title={entry.branch}>{entry.branch}</span> : null}</span>}
+    metadata={entry.main ? undefined : <span className="worktree-dialog__metrics">
+      {entry.measurementPending && entry.sizeBytes === undefined ? <InteractiveStatus size="metadata" label={t("Measuring size...")} /> : scanning && entry.sizeBytes === undefined ? null : <>
+        {modifiedMetric(entry)}
+        <ControlGroup density="compact">
+          <CatalogSortMetric kind="size" label={t("Size")} value={entry.sizeBytes}
+            detail={entry.allocatedBytes === undefined ? undefined : t("Allocated: {{size}}. Shared blocks may not be freed.", { size: formatBytes(entry.allocatedBytes) })} />
+          {generated && <IconButton size="compact" variant="ghost" label={spaceLabel + " · " + generated}
+            disabled={busy} onClick={() => actions.current.space(entry)}><HardDrive size={14} /></IconButton>}
+        </ControlGroup>
+      </>}
+    </span>}
+    state={display.inspectionPending ? <InteractiveStatus size="metadata" busy={scanning} label={t(scanning ? "Checking..." : "Not checked")} /> :
+      <InteractiveStatus size="metadata" tone={status.tone} title={labels.join("\n")} reviewLabel={t("Review {{name}}", { name: nameFromPath(entry.path) })} onReview={() => actions.current.review(entry)}
+      label={t(status.message, status.values)} />}
+    actions={<span className="worktree-dialog__row-action">
+      {canSelectWorktreeForCleanup(entry) ? <ChoiceInput
+        type="checkbox" alignment="flush" aria-label={t("Select Worktree for review")}
+        disabled={Boolean(busy)}
+        checked={checked}
+        onChange={(event) => actions.current.select(entry, event.currentTarget.checked)}
+      /> : null}
+    </span>}
+    secondaryActions={canSelectWorktreeForCleanup(entry) ? <IconButton label={t("Move to Trash...")}
+      variant="ghost" busy={preparing} disabled={Boolean(busy)}
+      onClick={() => actions.current.trash(entry)}><Trash2 size={15} /></IconButton> : undefined}
+  />;
+});
+
 export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initialPath, initialRepository, onPathHandled, onConversation, uiState, onUpdateUiState }: {
   open: boolean; onClose(): void; presentation?: "dialog" | "page";
 } & WorktreeSortPreference) => {
@@ -74,25 +130,45 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
   }), []);
   const [spaceEntries, setSpaceEntries] = useState<WorktreeEntry[]>();
   const spaceCache = useRef<ArtifactCache>(new Map());
-  const canInspect = (row: WorktreeEntry) => !row.main && row.exists && !row.locked;
   const spaceLabel = t("Free up space");
   const [inventory, setInventory] = useState<WorktreeInventory>();
   const [scanning, setScanning] = useState(false);
   const [quietRefresh, setQuietRefresh] = useState(false);
+  // Retain status only for presentation. Selection and preview use live rows.
+  const checkedRows = useRef(new Map<string, WorktreeEntry>());
+  useLayoutEffect(() => {
+    if (!inventory) return;
+    if (!inventory.scanDelta) checkedRows.current.clear();
+    for (const entry of inventory.entries) {
+      if (!entry.inspectionPending) checkedRows.current.set(entryKey(entry), entry);
+    }
+  }, [inventory]);
   const receiving = useRef(false);
   const acceptInventory = (value: WorktreeInventory) => {
     if (value.scanDelta && !receiving.current) return;
     setInventory(current => {
       if (!value.scanDelta) {
-        return !current?.scanDelta && current?.scannedAt === value.scannedAt &&
-          (current.measurementRevision ?? 0) > (value.measurementRevision ?? 0) ? current : value;
+        if (!current) return value;
+        if (!current.scanDelta && current.scannedAt === value.scannedAt &&
+          (current.measurementRevision ?? 0) > (value.measurementRevision ?? 0)) return current;
+        // IPC clones the final snapshot, including rows already delivered as deltas.
+        const previous = new Map(current.entries.map(row => [entryKey(row), row]));
+        return { ...value, entries: value.entries.map(row => {
+          const old = previous.get(entryKey(row));
+          if (!old) return row;
+          if (row.measurementPending && old.head === row.head && old.sizeBytes !== undefined) {
+            return { ...row, sizeBytes: old.sizeBytes, allocatedBytes: old.allocatedBytes,
+              modifiedAt: old.modifiedAt, sourceAt: old.sourceAt };
+          }
+          return JSON.stringify(old) === JSON.stringify(row) ? old : row;
+        }) };
       }
       // Map replacement keeps the previous position; only a complete result can drop rows.
       const rows = new Map(current?.entries.map(entry => [entryKey(entry), entry]));
       for (const entry of value.entries) {
         const key = entryKey(entry);
         const old = rows.get(key);
-        rows.set(key, old && entry.measurementPending !== false ? { ...entry, sizeBytes: old.sizeBytes, allocatedBytes: old.allocatedBytes, modifiedAt: old.modifiedAt, sourceAt: old.sourceAt } : entry);
+        rows.set(key, old && old.head === entry.head && entry.measurementPending !== false ? { ...entry, sizeBytes: old.sizeBytes, allocatedBytes: old.allocatedBytes, modifiedAt: old.modifiedAt, sourceAt: old.sourceAt } : entry);
       }
       return { ...value, scannedAt: current?.scannedAt ?? value.scannedAt, entries: [...rows.values()],
         issues: current?.issues ?? [] };
@@ -112,7 +188,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
   const detail = openedEntry && (inventory?.entries.find(row => entryKey(row) === entryKey(openedEntry)) ?? openedEntry);
   const [reviewItems, setReviewItems] = useState<WorktreeReviewItem[]>([]);
   const [disposalMode, setDisposalMode] = useState<WorktreeDisposalMode>("trash");
-  const [context, setContext] = useState<{ entry: WorktreeEntry; x: number; y: number; returnFocus: HTMLElement }>();
+  const [context, setContext] = useState<RowContext>();
   const [approvedTrash, setApprovedTrash] = useState<string[]>([]);
   const previews = reviewItems.flatMap(({ preview }) =>
     preview && (!preview.trashIdentityChanged || approvedTrash.includes(preview.previewId)) ? [preview] : []);
@@ -256,7 +332,8 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
     }
     for (const row of inventory?.entries ?? []) {
       if (repository && row.commonDir !== scope) continue;
-      const entry = { ...row, conversationAt: activity.get(row.path) };
+      const conversationAt = activity.get(row.path);
+      const entry = row.conversationAt === conversationAt ? row : { ...row, conversationAt };
       if (filter === "new" && baseline.has(entryKey(entry))) continue;
       if (entry.main || !entry.exists && entry.pathAvailability !== "unknown") continue;
       if (needle && ![entry.path, entry.repositoryPath, entry.branch ?? ""].some((value) => value.toLocaleLowerCase().includes(needle))) continue;
@@ -537,13 +614,20 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
       setBusy("");
     }
   };
+  const review = (entry: WorktreeEntry) => {
+    setTitles([]); setDetail(entry); setGitDetailsExpanded(false); setError(""); setView("detail");
+  };
+  const actions: RowActions = {
+    review, context: setContext,
+    trash: entry => void prepare([entry], "manual", "trash"),
+    select: (entry, checked) => setSelected(current => selectWorktreeManually(current, entry, checked)),
+    space: entry => setSpaceEntries([entry])
+  };
+  const rowActions = useRef(actions);
+  useLayoutEffect(() => { rowActions.current = actions; });
   if (!open) return null;
   const awaitingSize = (entry: WorktreeEntry) => entry.measurementPending || (scanning && inventory?.scanDelta && entry.sizeBytes === undefined);
   const sizeLabel = (bytes: number | undefined) => bytes === undefined ? t("Unavailable") : formatBytes(bytes);
-  const modifiedMetric = (entry: WorktreeEntry) => sort === "priority" ?
-    <CatalogSortMetric dateOnly kind="date" label={t("Worktree activity")} value={lastActivity(entry)}
-      detail={t("Local conversation or file change excluding common build folders. Not proof of inactivity.")} /> : <CatalogSortMetric dateOnly kind="date" label={t("Last modified")} value={entry.modifiedAt}
-    detail={t("Latest file modification time, excluding .git. Includes ignored files; not the last commit time.")} />;
   const successful = results.filter((result) => result.error === undefined && !result.skipped && !result.cancelled && !result.timedOut);
   const interrupted = results.some((result) => result.cancelled || result.timedOut);
   const timedOut = results.some((result) => result.timedOut);
@@ -574,9 +658,6 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
       case "prepared": return t("Cleanup interrupted");
       case "restoring": return t("Restore interrupted");
     }
-  };
-  const review = (entry: WorktreeEntry) => {
-    setTitles([]); setDetail(entry); setGitDetailsExpanded(false); setError(""); setView("detail");
   };
   const openSpace = (scope?: string) => {
     const priority = (row: WorktreeEntry) => viewport.current.has(row.path) ? 0 :
@@ -658,42 +739,18 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
               {!kept ? <WorktreeSelectionMenu entries={entries} selected={selected} onChange={setSelected} scope="repository" disabled={Boolean(busy)} /> : null}
             </ControlGroup>}>
             <AlignedResourceList actionTrack="compact" className="worktree-dialog__entries worktree-dialog__selectable-entries">
-            {entries.map((entry) => { const status = worktreeStatus(entry);
+            {entries.map((entry) => {
+              const key = entryKey(entry);
+              const old = scanning && inventory?.scanDelta && entry.inspectionPending ? checkedRows.current.get(key) : undefined;
+              const display = old && old.head === entry.head && old.locked === entry.locked ? old : entry;
               const cached = spaceCache.current.get(entryKey(entry));
               const generated = cached && Date.now() - cached.at < 120000 && cached.rows.length > 0
                 ? formatBytes(cached.rows.reduce((sum, row) => sum + row.sizeBytes, 0)) : undefined;
-              return <ResourceRow
-              onContextMenu={(event) => { if (busy || (!canInspect(entry) && !canSelectWorktreeForCleanup(entry))) return; event.preventDefault(); setContext({ entry, x: event.clientX, y: event.clientY, returnFocus: event.currentTarget.querySelector<HTMLElement>("button") ?? event.currentTarget }); }}
-              key={entryKey(entry)} density="compact" appearance="plain" icon={entry.locked ? <LockKeyhole size={16} /> : <FolderGit2 size={16} />}
-              title={<TextAction title={[entry.path, entry.branch ? `${t("Branch")}: ${entry.branch}` : entry.head].filter(Boolean).join("\n")} onClick={() => review(entry)}>{nameFromPath(entry.path)}</TextAction>}
-              description={<span className="worktree-dialog__identity" data-worktree-path={entry.path}><span className="selectable" title={entry.path}>{worktreeDisplayPath(entry)}</span>
-                {entry.branch && entry.branch !== nameFromPath(entry.path) ? <span title={entry.branch}>{entry.branch}</span> : null}</span>}
-              metadata={entry.main ? undefined : <span className="worktree-dialog__metrics">
-                {scanning && inventory?.scanDelta && entry.sizeBytes === undefined ? null : entry.measurementPending ? <InteractiveStatus size="metadata" label={t("Measuring size...")} /> : <>
-                  {modifiedMetric(entry)}
-                  <ControlGroup density="compact">
-                    <CatalogSortMetric kind="size" label={t("Size")} value={entry.sizeBytes}
-                      detail={entry.allocatedBytes === undefined ? undefined : t("Allocated: {{size}}. Shared blocks may not be freed.", { size: formatBytes(entry.allocatedBytes) })} />
-                    {generated && <IconButton size="compact" variant="ghost" label={spaceLabel + " · " + generated}
-                      disabled={!!busy} onClick={() => setSpaceEntries([entry])}><HardDrive size={14} /></IconButton>}
-                  </ControlGroup>
-                </>}
-              </span>}
-              state={entry.inspectionPending ? <InteractiveStatus size="metadata" busy={scanning} label={t(scanning ? "Checking..." : "Not checked")} /> :
-                <InteractiveStatus size="metadata" tone={status.tone} title={reasonLabels(entry).join("\n")} reviewLabel={t("Review {{name}}", { name: nameFromPath(entry.path) })} onReview={() => review(entry)}
-                label={t(status.message, status.values)} />}
-              actions={<span className="worktree-dialog__row-action">
-                {canSelectWorktreeForCleanup(entry) ? <ChoiceInput
-                  type="checkbox" alignment="flush" aria-label={t("Select Worktree for review")}
-                  disabled={Boolean(busy)}
-                  checked={selectionIndex.has(entryKey(entry))}
-                  onChange={(event) => { const checked = event.currentTarget.checked; setSelected((current) => selectWorktreeManually(current, entry, checked)); }}
-                /> : null}
-              </span>}
-              secondaryActions={canSelectWorktreeForCleanup(entry) ? <IconButton label={t("Move to Trash...")}
-                variant="ghost" busy={busy === "preview" && preparingPath === entry.path} disabled={Boolean(busy)}
-                onClick={() => void prepare([entry], "manual", "trash")}><Trash2 size={15} /></IconButton> : undefined}
-            />; })}
+              return <WorktreeRow key={key} entry={entry} display={display} sort={sort}
+                scanning={scanning && (Boolean(display.inspectionPending) || entry.sizeBytes === undefined)}
+                busy={!!busy} preparing={busy === "preview" && preparingPath === entry.path}
+                checked={selectionIndex.has(key)} generated={generated} actions={rowActions} />;
+            })}
             </AlignedResourceList>
           </ResourceDisclosureSection></Fragment>; });
             return ignored ? groups.length > 0 ? <ResourceDisclosureSection key="ignored" id="ignored-repositories"

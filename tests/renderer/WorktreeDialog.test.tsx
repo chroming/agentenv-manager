@@ -615,6 +615,22 @@ describe("WorktreeDialog", () => {
     expect(api.removeWorktree).not.toHaveBeenCalled();
   });
 
+  it("keeps a known row readable until the refreshed status arrives", async () => {
+    const api = installApi();
+    api.cachedWorktreeInventory.mockResolvedValue({ inventory, fresh: true, scanning: false });
+    let publish!: (value: WorktreeInventory) => void;
+    Object.assign(api, { onWorktreeInventoryChanged: (listener: typeof publish) => { publish = listener; } });
+    api.inventoryWorktrees.mockImplementation(() => new Promise(() => {}));
+    render(<WorktreeWorkspace />);
+    const row = (await screen.findByText(clean.path)).closest(".ui-resource-row")!;
+    const before = row.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Worktrees" }));
+    act(() => publish({ ...inventory, scanDelta: true, entries: [{ ...clean, inspectionPending: true, sizeBytes: undefined }] }));
+    expect(row.textContent).toBe(before);
+    act(() => publish({ ...inventory, scanDelta: true, entries: [{ ...dirty, path: clean.path, branch: clean.branch }] }));
+    expect(row.textContent).not.toBe(before);
+  });
+
   it("streams identities without jumping, expanding selection or accepting late progress", async () => {
     const api = installApi();
     let publish!: (value: WorktreeInventory) => void;

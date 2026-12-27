@@ -857,6 +857,30 @@ describe("worktree inventory and cleanup", () => {
     expect(measure.mock.calls.length).toBe(reads + 3);
   });
 
+  it("expands an in-flight background refresh to discover nested repositories without replaying registrations", async () => {
+    const { root, linked, runner, service } = await fixture();
+    const parent = join(root, "existing");
+    await mkdir(parent);
+    await service.inventory();
+    await measuredInventory(service);
+    const nested = join(parent, "new");
+    await run("git", ["init", "-b", "main", nested]);
+    await run("git", ["-C", nested, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "--allow-empty", "-m", "base"]);
+    const extra = join(parent, "new-checkout");
+    await run("git", ["-C", nested, "worktree", "add", "-b", "extra", extra]);
+    const calls = vi.spyOn(runner, "run");
+    let manual: ReturnType<typeof service.inventory> | undefined;
+    const unsubscribe = service.onInventoryChanged(value => {
+      if (value.scanDelta && value.entries.some(entry => entry.path === linked)) manual ??= service.inventory();
+    });
+    const background = service.inventory("background");
+    const result = await background;
+    unsubscribe();
+    expect(manual).toBe(background);
+    expect(result.entries.map(row => row.path)).toContain(extra);
+    expect(calls.mock.calls.filter(([args]) => args.includes("worktree") && args.includes("list"))).toHaveLength(2);
+  });
+
   it("shares concurrent scans and persists a display-only inventory across restart", async () => {
     const { root, linked, runner, service } = await fixture();
     const first = service.inventory();

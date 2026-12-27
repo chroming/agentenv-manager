@@ -418,7 +418,10 @@ cleanup candidates while unchecked. Keep current rows and manual selection stabl
 during refresh. Only a completed scan replaces the inventory cache. Background
 refresh validates cached registrations first and independently reuses discovery
 for unchanged, complete locations for up to 30 minutes. Missing, changed or
-failed locations must be retried. Manual refresh bypasses discovery reuse.
+failed locations must be retried. Manual refresh prioritizes verified known
+checkouts but still walks every enabled location. A manual request during
+background discovery expands the scan to include skipped roots. Previous status
+is display-only until live checks complete, never authority for automatic selection.
 Generated-output pruning applies to discovery only. Diagnostics use counts,
 elapsed times and opaque slow-path IDs, never raw paths or command arguments.
 Background refresh can reuse matching commit ancestry, but must reread local changes, locks

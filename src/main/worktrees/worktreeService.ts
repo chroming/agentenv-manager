@@ -225,6 +225,7 @@ export const createWorktreeService = ({
   let scanController: AbortController | undefined;
   let scanPromise: Promise<WorktreeInventory> | undefined;
   let scanMode: "background" | undefined;
+  let discoverySealed = false;
   let disposed = false;
   const inventoryCache = createWorktreeInventoryCache(join(appDataRoot, "worktree-inventory-cache.json"));
   let lastDiscoveryAt = 0;
@@ -677,6 +678,7 @@ export const createWorktreeService = ({
       let publishTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         const settings = await readSettings();
+        mode = scanMode;
         controller.signal.throwIfAborted();
         const projects = await projectStore.listLocalRootPaths();
         controller.signal.throwIfAborted();
@@ -728,13 +730,15 @@ export const createWorktreeService = ({
         }));
         const index = previous?.discovery;
         const now = Date.now();
+        const withTrees = new Set(previous?.entries.filter(row => !row.main).map(row => row.commonDir));
         const known = new Set<string>();
         const locations = await Promise.all(scanRoots.map(async (root, i) => {
-          const saved = mode === "background" ? index?.locations.find(item => item.root === root) : undefined;
+          const saved = index?.locations.find(item => item.root === root);
           const anchors = new Map<string, string>();
-          let reuse = Boolean(saved?.complete && saved.stamp === rootStamps[i] &&
+          let reuse = Boolean(scanMode === "background" && saved?.complete && saved.stamp === rootStamps[i] &&
             now >= saved.at && now - saved.at < 30 * 60_000);
           for (const [common, anchor] of saved?.anchors ?? []) {
+            if (!mode && !withTrees.has(common)) continue;
             controller.signal.throwIfAborted();
             try {
               if (!isAbsolute(common) || !isWithin(root, anchor) || isWithin(canonicalDataRoot, anchor) ||
@@ -743,7 +747,7 @@ export const createWorktreeService = ({
                 if (!(await lstat(common)).isDirectory()) { reuse = false; continue; }
               } else await linkedAdmin(anchor, common);
               known.add(common);
-              anchors.set(common, anchor);
+              if (mode === "background") anchors.set(common, anchor);
             } catch { reuse = false; }
           }
           return { root, stamp: rootStamps[i], at: reuse ? saved!.at : now, anchors,
@@ -786,7 +790,7 @@ export const createWorktreeService = ({
         };
         // Discovery produces verified identities independently of slower Git checks.
         // Only the final inventory can replace the cache or remove old rows.
-        const prior = new Map(previous && lastDiscoveryAt === index?.at ? previous.entries.filter(row => known.has(row.commonDir)).map(row => [discoveredKey(row.commonDir, row.path), row]) : []);
+        const prior = new Map(mode === "background" && previous && lastDiscoveryAt === index?.at ? previous.entries.filter(row => known.has(row.commonDir)).map(row => [discoveredKey(row.commonDir, row.path), row]) : []);
         // Share only within this scan. Fresh previews never reuse directory reads.
         const directories = new Map<string, ReturnType<typeof readDirectory>>();
         const readOnce = (path: string) => {
@@ -799,13 +803,27 @@ export const createWorktreeService = ({
         };
         const updates = new Map<string, WorktreeEntry>();
         const publish = () => {
+          clearTimeout(publishTimer);
           publishTimer = undefined;
           if (controller.signal.aborted || !updates.size) return;
           notifyInventory({ scanDelta: true, scannedAt: started, entries: [...updates.values()],
             ...locationInfo, scanRoots, configuredRoots, builtinRoots, workspaceAliases: { ...workspaceAliases }, issues: [], incomplete: true });
           updates.clear();
         };
+        // Small bursts fit in one frame. Cap IPC frequency for large repositories.
         let first = true;
+        // Give the first visible change one immediate flush, even if another
+        // repository already reported an unchanged registration.
+        const lastRows = new Map(previous?.entries.map(row => [discoveredKey(row.commonDir, row.path), row]));
+        let prioritizeChange = lastRows.size > 0;
+        let batchDelay = 12;
+        const schedulePublish = () => {
+          if (publishTimer) return;
+          publishTimer = setTimeout(() => {
+            batchDelay = updates.size >= 16 ? Math.min(batchDelay * 2, 64) : 12;
+            publish();
+          }, batchDelay);
+        };
         const offer = measurementQueue.begin(mode === "background", (entry, metrics) => {
           if (controller.signal.aborted) return;
           const key = discoveredKey(entry.commonDir, entry.path);
@@ -815,7 +833,7 @@ export const createWorktreeService = ({
           const measured = { ...current, ...metrics, measurementPending: false };
           disposalEntries.set(key, measured);
           updates.set(key, measured);
-          publishTimer ??= setTimeout(publish, 50);
+          schedulePublish();
         });
         const report = (entry: WorktreeEntry) => {
           controller.signal.throwIfAborted();
@@ -831,8 +849,15 @@ export const createWorktreeService = ({
           offer(entry);
           entry.workspaceSaved = projects.some(folder => isWithin(entry.path, folder));
           updates.set(key, entry);
-          if (first) { firstRowMs = elapsed(); first = false; publish(); }
-          else publishTimer ??= setTimeout(publish, 100);
+          const old = lastRows.get(key);
+          const changed = prioritizeChange && (!old || old.branch !== entry.branch ||
+            old.head !== entry.head || (!entry.inspectionPending && old.state !== entry.state));
+          if (changed) prioritizeChange = false;
+          if (first || changed) {
+            if (first) firstRowMs = elapsed();
+            first = false;
+            publish();
+          } else schedulePublish();
         };
         const pending: Array<() => Promise<void>> = [];
         let next = 0;
@@ -912,32 +937,46 @@ export const createWorktreeService = ({
           return request;
         };
         const scheduleDiscovery = async (work: () => Promise<void>) => {
-          if (discovery.size >= 2) await Promise.race(discovery);
+          if (discovery.size >= INSPECTION_CONCURRENCY) await Promise.race(discovery);
           controller.signal.throwIfAborted();
           const task = work().catch(error => controller.abort(error)).finally(() => discovery.delete(task));
           discovery.add(task);
         };
         // Live registrations first, even when other roots need rediscovery.
-        const withTrees = new Set(previous?.entries.filter(row => !row.main).map(row => row.commonDir));
-        const prioritized = [...known].sort((a, b) => Number(withTrees.has(b)) - Number(withTrees.has(a)));
-        for (const common of prioritized) await scheduleDiscovery(() => register(common));
-        for (const [index, root] of scanRoots.entries()) {
-          if (locations[index].reuse) continue;
-          controller.signal.throwIfAborted();
-          try {
-            const rootPath = await findRepositoryAncestor(root, controller.signal);
-            if (rootPath && resolve(rootPath) !== resolve(root)) {
-              const canonical = await realpath(rootPath);
-              if (isWithin(canonical, canonicalHome) && !scanRoots.includes(canonical)) {
-                locations[index].complete = false;
-                issues.push(`${root}: The repository root is Home or its parent. Add the repository explicitly to include it.`);
-              } else queues[index].push(canonical);
+        // Seed linked checkouts first. Do not enqueue every old main repository
+        // ahead of the filesystem walk: discovery can run alongside inspection.
+        for (const common of known) {
+          if (withTrees.has(common)) await scheduleDiscovery(() => register(common));
+        }
+        const seedRoots = async (promote: boolean) => {
+          for (const [index, root] of scanRoots.entries()) {
+            const location = locations[index];
+            if (location.reuse !== promote) continue;
+            if (promote) {
+              location.reuse = false;
+              location.at = now;
+              queues[index].push(root);
             }
-          } catch (error) {
             controller.signal.throwIfAborted();
-            locations[index].complete = false;
-            issues.push(repositoryDiscoveryIssue(root, error));
+            try {
+              const rootPath = await findRepositoryAncestor(root, controller.signal);
+              if (rootPath && resolve(rootPath) !== resolve(root)) {
+                const canonical = await realpath(rootPath);
+                if (isWithin(canonical, canonicalHome) && !scanRoots.includes(canonical)) {
+                  locations[index].complete = false;
+                  issues.push(`${root}: The repository root is Home or its parent. Add the repository explicitly to include it.`);
+                } else queues[index].push(canonical);
+              }
+            } catch (error) {
+              controller.signal.throwIfAborted();
+              locations[index].complete = false;
+              issues.push(repositoryDiscoveryIssue(root, error));
+            }
           }
+        };
+        await seedRoots(false);
+        for (const common of known) {
+          if (mode === "background" && !withTrees.has(common)) await scheduleDiscovery(() => register(common));
         }
         let cursor = 0;
         // Read ahead across roots, but serialize admission to the bounded Git lanes.
@@ -968,8 +1007,17 @@ export const createWorktreeService = ({
             issues.push(`${current}: ${error instanceof Error ? error.message : String(error)}`);
           }
         };
-        while (queues.some(queue => queue.length) || discovery.size) {
+        let canExpand = locations.some(location => location.reuse);
+        while (true) {
           controller.signal.throwIfAborted();
+          if (canExpand && !scanMode) {
+            canExpand = false;
+            await seedRoots(true);
+          }
+          if (!queues.some(queue => queue.length) && !discovery.size) {
+            if (mode === "background" && active.size) { await Promise.race(active); continue; }
+            break;
+          }
           if (!queues.some(queue => queue.length)) { await Promise.race(discovery); continue; }
           const batch = [];
           while (batch.length < 8 && queues.some(queue => queue.length)) {
@@ -1016,6 +1064,7 @@ export const createWorktreeService = ({
           }
         }
         controller.signal.throwIfAborted();
+        discoverySealed = mode === "background";
         await Promise.all(discovery);
         const discoveryMs = elapsed();
         while (active.size) await Promise.all([...active]);
@@ -1054,9 +1103,9 @@ export const createWorktreeService = ({
           ...(Object.keys(workspaceAliases).length ? { workspaceAliases } : {}),
           incomplete: issues.length > 0,
           scannedAt: new Date().toISOString()
-        }, mode === "background");
+        }, scanMode === "background");
         recordScan?.("inventory-ready", {
-          mode: mode ?? "manual", directoryCount: count, repositoryCount: repositories.size,
+          mode: scanMode ?? "manual", directoryCount: count, repositoryCount: repositories.size,
           locations: locations.length, reusedLocations: locations.filter(location => location.reuse).length,
           gitCalls, firstRowMs, firstSizeMs, discoveryMs, inventoryMs: elapsed(), slowestGitMs,
           slowestGit, slowestRepository, pendingSizes: result.entries.filter(entry => entry.measurementPending).length,
@@ -1517,9 +1566,15 @@ export const createWorktreeService = ({
   service.inventory = (mode) => {
     if (disposed) return Promise.reject(new WorktreeScanCancelledError());
     if (scanPromise) {
-      if (!mode && scanMode === "background") return scanPromise.then(() => service.inventory());
+      if (!mode && scanMode === "background") {
+        // Expand the running discovery in place. Only a sealed partial result
+        // (already being persisted) needs a follow-up full scan.
+        if (discoverySealed) return scanPromise.then(() => service.inventory());
+        scanMode = undefined;
+      }
       return scanPromise;
     }
+    discoverySealed = false;
     scanMode = mode;
     measurementQueue.cancel();
     inventoryCache.markStale();
