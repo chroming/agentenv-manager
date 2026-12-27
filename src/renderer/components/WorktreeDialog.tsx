@@ -344,7 +344,9 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
       rows.push(entry);
       groups.set(entry.commonDir, rows);
     }
-    if (scanning && inventory?.scanDelta) {
+    // Reordering under an open context menu can scroll its anchor out of
+    // position and dismiss the menu as the last measurements arrive.
+    if (context || (scanning && inventory?.scanDelta)) {
       const rank = (key: string) => scanOrder.current.get(key) ?? Infinity;
       return [...groups].sort(([a], [b]) => rank(a) - rank(b)).map(([key, rows]): [string, WorktreeEntry[]] =>
         [key, rows.sort((a, b) => rank(entryKey(a)) - rank(entryKey(b)))]);
@@ -354,7 +356,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
       inventory?.measuring && sort === "priority" ? "name" : sort
     ).map(([key, rows]): [string, WorktreeEntry[]] => [key, [...rows].sort((a, b) => Number(a.state === "kept") - Number(b.state === "kept"))])
       .sort((a, b) => Number(a[1].some((entry) => Boolean(entry.repositoryKeptReason))) - Number(b[1].some((entry) => Boolean(entry.repositoryKeptReason))));
-  }, [inventory, filter, query, sort, activity, baseline, repository, scanning]);
+  }, [inventory, filter, query, sort, activity, baseline, repository, scanning, context]);
 
   useEffect(() => {
     const order = new Map<string, number>();

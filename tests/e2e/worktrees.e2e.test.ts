@@ -1094,6 +1094,11 @@ process.parentPort.on("message", async ({ data }) => {
     await reopenedWorkspace.getByRole("button", { name: t("Refresh Worktrees"), exact: true }).click();
     const permanentRow = reopenedWorkspace.locator(".ui-resource-row").filter({ has: reopened.getByText(permanent, { exact: true }) });
     await permanentRow.getByRole("checkbox", { name: t("Select Worktree for review"), exact: true }).waitFor();
+    // Complete the scroll before opening a menu that dismisses on scrolling.
+    await permanentRow.evaluate(element => {
+      element.scrollIntoView({ block: "center", behavior: "instant" });
+      return new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
     await permanentRow.click({ button: "right" });
     const contextMenu = reopened.getByRole("menu", { name: t("Worktree actions"), exact: true });
     await contextMenu.getByRole("menuitem", { name: t("Delete permanently..."), exact: true }).waitFor();
