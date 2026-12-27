@@ -407,7 +407,7 @@ process.parentPort.on("message", async ({ data }) => {
     expect(await workspace.getByText(t("Main"), { exact: true }).count()).toBe(0);
     await workspace.getByRole("button", { name: t("Repository actions"), exact: true }).click();
     const repositoryMenu = page.getByRole("menu", { name: t("Repository actions"), exact: true });
-    expect(await repositoryMenu.getByRole("menuitem").allTextContents()).toEqual([t("Ignore repository")]);
+    expect(await repositoryMenu.getByRole("menuitem").allTextContents()).toEqual([t("Free up space"), t("Ignore repository")]);
     if (process.env.AGENTENV_CAPTURE_WORKTREES_DIR) {
       await mkdir(process.env.AGENTENV_CAPTURE_WORKTREES_DIR, { recursive: true });
       await page.screenshot({ path: join(process.env.AGENTENV_CAPTURE_WORKTREES_DIR, `worktree-repository-menu-${locale}-920.png`) });
