@@ -173,8 +173,9 @@ describe("ProjectsWorkspace", () => {
     await screen.findByRole("button", { name: "Open in OpenCode" });
     fireEvent.click(screen.getByRole("button", { name: "Worktrees" }));
     expect(trees).toHaveBeenCalledWith(expect.objectContaining({ rootPath: project.rootPath }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "More Workspace actions" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "More Workspace actions" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Conversations" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Conversations" }));
     expect(chats).toHaveBeenCalledWith(expect.objectContaining({ rootPath: project.rootPath }));
     expect(api.inspectProject).toHaveBeenCalledTimes(1);
   });

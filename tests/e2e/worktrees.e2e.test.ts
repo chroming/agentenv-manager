@@ -1152,7 +1152,9 @@ process.parentPort.on("message", async ({ data }) => {
       if (process.env.AGENTENV_CAPTURE_WORKTREES_DIR) await reopened.screenshot({ path: join(process.env.AGENTENV_CAPTURE_WORKTREES_DIR, `worktree-empty-trash-partial-${locale}-${width}.png`) });
     }
     await emptyTrashConfirm.getByRole("button", { name: t("Permanently delete {{count}}", { count }), exact: true }).click();
-    await expect.poll(async () => reopened.getByRole("dialog", { name: t("Cleanup results"), exact: true }).getByText(t("Deleted"), { exact: true }).count()).toBe(count);
+    const deleted = reopened.getByRole("dialog", { name: t("Cleanup results"), exact: true }).getByText(t("Deleted"), { exact: true });
+    await deleted.nth(count - 1).waitFor({ state: "attached", timeout: 10_000 });
+    expect(await deleted.count()).toBe(count);
     expect((await reopened.evaluate(() => window.agentEnv.listWorktreeRecovery("trash"))).records).toEqual([]);
     expect(await readFile(join(partial.path, "new-work.txt"), "utf8")).toBe("A new folder at the original path must survive\n");
     expect(calls).toBe(1);

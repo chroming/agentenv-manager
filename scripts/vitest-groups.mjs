@@ -28,6 +28,7 @@ export const heavyElectronE2eTestFile =
   "tests/e2e/electronUiProfileSwitching.e2e.test.ts";
 
 export const exclusiveElectronE2eTestNames = [
+  "Electron UI profile switching e2e keeps Profile Skill edits, auto-save, and Preview responsive with many Skills",
   "Electron UI profile switching e2e keeps Library scale correct and responsive at supported viewports"
 ];
 
