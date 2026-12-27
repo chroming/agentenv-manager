@@ -883,9 +883,21 @@ describe("worktree inventory and cleanup", () => {
 
   it("shares concurrent scans and persists a display-only inventory across restart", async () => {
     const { root, linked, runner, service } = await fixture();
+    // Final measurement events follow the atomic cache write. The in-memory
+    // cache can already be newer than the scan reply while that write is pending.
+    const persisted = new Promise<Awaited<ReturnType<typeof service.inventory>>>(resolve => {
+      const unsubscribe = service.onInventoryChanged(value => {
+        if (value.scanDelta || value.measuring) return;
+        unsubscribe();
+        resolve(value);
+      });
+    });
     const first = service.inventory();
     expect(service.inventory()).toBe(first);
-    const inventory = await first;
+    const initial = await first;
+    const inventory = initial.measuring ? await persisted : initial;
+    expect(inventory.scannedAt).toBe(initial.scannedAt);
+    expect(inventory.entries.find(row => row.path === linked)?.measurementPending).toBe(false);
     expect(await service.cachedInventory()).toMatchObject({ inventory, fresh: true, scanning: false });
     const restarted = createWorktreeService({ appDataRoot: join(root, "data"), homeDir: join(root, "home"),
       projectStore: { listLocalRootPaths: async () => [] } as unknown as ProjectStore,
