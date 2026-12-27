@@ -150,6 +150,7 @@ export interface AgentEnvApi {
   inventoryWorktrees(mode?: "background"): Promise<import("./worktrees").WorktreeScanResult>;
   cancelWorktreeScan(): Promise<void>;
   addWorktreeScanRoot(path: string): Promise<void>;
+  setWorktreeBuiltinRoot(path: string, enabled: boolean): Promise<void>;
   removeWorktreeScanRoot(path: string): Promise<void>;
   worktreeRepositoryLinks(): Promise<Array<{ root: string; paths: string[] }>>;
   worktreeChangedPaths(common: string, path: string): Promise<string[] | undefined>;

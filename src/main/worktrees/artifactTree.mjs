@@ -12,8 +12,8 @@ const moduleFiles = new Set([".modules.yaml", ".package-lock.json", ".yarn-integ
 export async function scanArtifact(fs, path, device, signal, collect = false, meter) {
   const hash = createHash("sha256");
   const pending = [path], plan = [];
-  const modules = basename(path) === "node_modules";
-  const python = basename(path) === "__pycache__";
+  const modules = !meter?.shard && basename(path) === "node_modules";
+  const python = !meter?.shard && basename(path) === "__pycache__";
   let sizeBytes = 0, estimatedBytes = 0, count = 0, inode = "", manual = false;
   const deadline = performance.now() + 60000;
   const checkLimit = n => {
@@ -28,6 +28,7 @@ export async function scanArtifact(fs, path, device, signal, collect = false, me
   while (pending.length) {
     signal?.throwIfAborted();
     const dir = pending.pop();
+    if (meter?.joinAt === dir) await meter.join();
     const stat = fs.lstatSync ? fs.lstatSync(dir, { bigint: true }) : await fs.lstat(dir, { bigint: true });
     if (!stat.isDirectory() || stat.dev !== device) return;
     if (dir === path) inode = String(stat.ino);
@@ -81,6 +82,7 @@ export async function scanArtifact(fs, path, device, signal, collect = false, me
     sizeBytes += part.size;
     estimatedBytes += part.estimated;
     meter?.include(dir, part);
+    if (meter?.split && count >= 4096 && pending.length >= 8) meter.split(pending);
   }
   return { digest: hash.digest("hex"), sizeBytes, estimatedBytes, inode, device: String(device), plan, manual };
 }

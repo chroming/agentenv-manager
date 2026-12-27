@@ -25,6 +25,7 @@ const inventory: WorktreeInventory = {
 
 const installApi = () => {
   const api = {
+    setWorktreeBuiltinRoot: vi.fn().mockResolvedValue(undefined),
     cachedWorktreeInventory: vi.fn().mockResolvedValue({ inventory: undefined as WorktreeInventory | undefined, fresh: false, scanning: false }),
     inventoryWorktrees: vi.fn().mockResolvedValue(inventory),
     cancelWorktreeScan: vi.fn().mockResolvedValue(undefined),
@@ -1373,7 +1374,7 @@ describe("WorktreeDialog", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("keeps common scan locations read-only on the standalone page", async () => {
+  it("toggles automatic locations without removing them or affecting explicit locations", async () => {
     const api = installApi();
     api.inventoryWorktrees.mockResolvedValue({
       ...inventory, scanRoots: ["/projects", "/home/user/.config/superpowers/worktrees"],
@@ -1384,6 +1385,13 @@ describe("WorktreeDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Scan locations" }));
     expect(screen.getByText("/home/user/.config/superpowers/worktrees")).toBeInTheDocument();
     expect(screen.getByText("Common location")).toBeInTheDocument();
+    const auto = "/home/user/.config/superpowers/worktrees";
+    api.inventoryWorktrees.mockResolvedValue({ ...inventory, scanRoots: ["/projects"], builtinRoots: [auto], disabledBuiltinRoots: [auto] });
+    fireEvent.click(screen.getByRole("switch", { name: "Scan " + auto + " automatically" }));
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
+    expect(api.setWorktreeBuiltinRoot).toHaveBeenCalledWith(auto, false);
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() => expect(api.setWorktreeBuiltinRoot).toHaveBeenCalledWith(auto, true));
     expect(screen.getAllByRole("button", { name: "Remove scan location" })).toHaveLength(1);
   });
 

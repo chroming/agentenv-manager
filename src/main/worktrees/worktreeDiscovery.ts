@@ -7,6 +7,11 @@ export const WORKTREE_SCAN_SKIP_DIRECTORIES = new Set([
   ".agentenv-worktree-trash",
   ".git", ".cache", ".config", ".venv", "node_modules", "vendor", "dist", "build", "target"
 ]);
+// Extra pruning is for discovery only, never for nested-repository safety checks.
+export const DISCOVERY_OUTPUTS = new Set([
+  ".build", ".next", ".nuxt", ".gradle", ".turbo", ".vite", ".pytest_cache", ".mypy_cache",
+  ".ruff_cache", "__pycache__", ".pnpm-store"
+]);
 const REPOSITORY_WORKTREE_CONTAINERS = ["_worktrees", ".worktrees", "worktrees", "Worktrees"];
 
 export const findRepositoryAncestor = async (root: string, signal?: AbortSignal): Promise<string | undefined> => {
@@ -43,7 +48,7 @@ export const repositoryDiscoveryDirectories = async (
       cwd: root, env: { GIT_OPTIONAL_LOCKS: "0" }, timeoutMs: 8_000, maxOutputBytes: 2_000_000, signal
     });
     for (const path of untracked.stdout.split("\0")) {
-      if (path.endsWith("/") && !path.split("/").some((part) => WORKTREE_SCAN_SKIP_DIRECTORIES.has(part))) {
+      if (path.endsWith("/") && !path.split("/").some((part) => WORKTREE_SCAN_SKIP_DIRECTORIES.has(part) || DISCOVERY_OUTPUTS.has(part))) {
         candidates.add(path);
       }
     }

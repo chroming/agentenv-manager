@@ -781,14 +781,21 @@ describe("worktree inventory and cleanup", () => {
       return runGit(args, options);
     });
     const seen = new Map<string, boolean>();
+    const readmeSize = (await lstat(join(linked, "README.md"))).size;
+    let early: { bytes?: number; cleanup: boolean } | undefined;
     service.onInventoryChanged(value => {
-      if (value.scanDelta) for (const row of value.entries) seen.set(row.path, Boolean(row.inspectionPending));
+      if (value.scanDelta) for (const row of value.entries) {
+        seen.set(row.path, Boolean(row.inspectionPending));
+        if (row.path === linked && row.inspectionPending && row.sizeBytes !== undefined)
+          early = { bytes: row.sizeBytes, cleanup: row.cleanupReviewAvailable };
+      }
     });
     const scan = service.inventory();
     try {
       await vi.waitFor(() => {
         expect(seen.get(linked)).toBe(true);
         expect(seen.get(extra)).toBe(false);
+        expect(early).toEqual({ bytes: readmeSize, cleanup: false });
       }, { timeout: 5000 });
       expect((await service.cachedInventory()).inventory).toBeUndefined();
       const common = await realpath(join(repo, ".git"));
@@ -865,6 +872,46 @@ describe("worktree inventory and cleanup", () => {
     await service.setKeep(entry.commonDir, linked, "Keep");
     expect(await service.cachedInventory()).toMatchObject({ fresh: false });
     expect((await service.inventory("background")).entries.find((item) => item.path === linked)?.state).toBe("kept");
+  });
+
+  it("retries a broken root without rediscovering healthy locations or logging their paths", async () => {
+    const { root, repo, runner, linked } = await fixture();
+    const recordScan = vi.fn();
+    const service = createWorktreeService({
+      homeDir: join(root, "home"), appDataRoot: join(root, "split-data"), recordScan,
+      projectStore: { listLocalRootPaths: async () => [] } as unknown as ProjectStore,
+      resolveRunner: async () => runner
+    });
+    const bad = join(root, "broken");
+    await mkdir(bad);
+    await writeFile(join(bad, ".git"), "invalid");
+    await service.addScanRoot(repo);
+    await service.addScanRoot(bad);
+    expect((await service.inventory()).incomplete).toBe(true);
+    const calls = vi.spyOn(runner, "run");
+    const retry = await service.inventory("background");
+    expect(retry.entries.map(row => row.path)).toContain(linked);
+    expect(retry.incomplete).toBe(true);
+    expect(calls.mock.calls.some(([args, opt]) => args.includes("rev-parse") && opt?.cwd === bad)).toBe(true);
+    expect(calls.mock.calls.some(([args, opt]) => args.includes("rev-parse") && opt?.cwd === repo)).toBe(false);
+    expect(recordScan).toHaveBeenCalledWith("inventory-ready", expect.objectContaining({ reusedLocations: 1, issues: 1 }));
+    expect(JSON.stringify(recordScan.mock.calls)).not.toContain(root);
+    await fs.unlink(join(bad, ".git"));
+    expect((await service.inventory("background")).incomplete).toBe(false);
+  });
+
+  it("skips generated outputs in discovery, but protects nested repositories and honors explicit roots", async () => {
+    const { linked, service } = await fixture();
+    const nested = join(linked, ".build", "example");
+    await mkdir(nested, { recursive: true });
+    await run("git", ["init", "-b", "main", nested]);
+    const inventory = await service.inventory();
+    const tree = inventory.entries.find(row => row.path === linked)!;
+    expect(inventory.entries.map(row => row.path)).not.toContain(nested);
+    expect(tree.reasons).toContain("Contains a nested repository");
+    await expect(service.preview(tree.commonDir, linked, true)).rejects.toThrow("Review this worktree");
+    await service.addScanRoot(nested);
+    expect((await service.inventory()).entries.map(row => row.path)).toContain(nested);
   });
 
   it("validates persisted repository anchors and reads live changes after restart", async () => {
@@ -1333,6 +1380,17 @@ describe("worktree inventory and cleanup", () => {
     expect(inventory.configuredRoots).toEqual([]);
     expect(inventory.entries.map((entry) => entry.path)).toContain(superpowersTree);
     expect(inventory.entries.map((entry) => entry.path)).toContain(linked);
+    await service.setBuiltinRoot(superpowersRoot, false);
+    const off = await service.inventory();
+    expect(off.disabledBuiltinRoots).toContain(superpowersRoot);
+    expect(off.builtinRoots).toContain(superpowersRoot);
+    expect(off.entries).toHaveLength(0);
+    await service.addScanRoot(superpowersRoot);
+    expect((await service.inventory()).entries.map(entry => entry.path)).toContain(linked);
+    await service.removeScanRoot(superpowersRoot);
+    await service.setBuiltinRoot(superpowersRoot, true);
+    expect((await service.inventory()).entries.map(entry => entry.path)).toContain(linked);
+    await expect(service.setBuiltinRoot(repo, false)).rejects.toThrow("Unknown automatic");
   });
 
   it("keeps dirty or stale worktrees and does not discard their files", async () => {

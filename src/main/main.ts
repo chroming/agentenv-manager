@@ -977,6 +977,9 @@ const createServices = async (
     }
   });
   const worktreeService = createWorktreeService({
+    recordScan: (phase, context) => {
+      void runtimeDiagnostics?.record("worktrees:inventory", phase, { context }).catch(() => undefined);
+    },
     appDataRoot: paths.appDataRoot,
     homeDir: paths.homeDir,
     projectStore,

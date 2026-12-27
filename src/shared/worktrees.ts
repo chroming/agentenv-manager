@@ -73,7 +73,11 @@ export interface WorktreeArtifact {
 export interface WorktreeInventory {
   /** Transient upserts only. Never written to the inventory cache. */
   scanDelta?: boolean;
-  discovery?: { at: number; roots: string[]; anchors: [string, string][] };
+  discovery?: { at: number; locations: Array<{
+    root: string; stamp: string; at: number; complete: boolean; anchors: [string, string][];
+  }> };
+  disabledBuiltinRoots?: string[];
+  workspaceRoots?: string[];
   measuring?: boolean;
   measurementRevision?: number;
   scanRoots: string[];

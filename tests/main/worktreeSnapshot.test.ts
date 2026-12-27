@@ -1,3 +1,5 @@
+import * as fs from "node:fs/promises";
+import { scanArtifact } from "../../src/main/worktrees/artifactTree.mjs";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, utimes, writeFile } from "node:fs/promises";
@@ -146,6 +148,41 @@ it("reuses protected directory metrics without sharing cleanup eligibility or co
   expect(updated?.summaries?.[0].excluded).toBe(true);
   expect(updated?.summaries?.[0].at).toBe(first?.summaries?.[0].at);
 });
+
+it.runIf(process.env.AEM_WORKTREE_BENCH === "1")("retains useful partial records and verifies cross-shard hardlinks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aem-shard-"));
+  roots.push(root);
+  const dir = join(root, "node_modules");
+  await mkdir(dir);
+  const source = join(dir, "source");
+  await writeFile(source, "test");
+  for (let i = 0; i < 100; i++) {
+    const child = join(dir, "pkg" + i);
+    await mkdir(child);
+    await Promise.all(Array.from({ length: 100 }, (_, j) =>
+      j === 0 ? link(source, join(child, "alias")) : writeFile(join(child, j + ".js"), "test")));
+  }
+  const full = await measureWorktreeTree(root);
+  const live = await scanArtifact(fs, dir, (await lstat(dir, { bigint: true })).dev);
+  expect(full?.summaries?.[0].info.digest).toBe(live?.digest);
+  expect(full?.sizeBytes).toBe(40004);
+  if (process.platform !== "win32") {
+    expect(full?.allocatedBytes).toBe((await lstat(source)).blocks * 512 * 9901);
+  }
+  for (let i = 0; i < 60; i++) {
+    await Promise.all(Array.from({ length: 100 }, (_, j) =>
+      mkdir(join(dir, "empty-package-" + i + "-" + j))));
+  }
+  const large = await measureWorktreeTree(root);
+  const saved = large!.summaries![0];
+  expect(saved.partial).toBe(true);
+  expect(saved.bytes).toBeLessThanOrEqual(4 * 1024 * 1024);
+  expect(saved.directories.some(([, , record]) => record.count >= 100)).toBe(true);
+  await writeFile(join(dir, "pkg4", "added"), "extra");
+  const updated = await measureWorktreeTree(root, undefined, undefined, large!.summaries);
+  expect(updated?.sizeBytes).toBe(40009);
+  expect(updated?.summaries?.[0].info.digest).toBe((await scanArtifact(fs, dir, (await lstat(dir, { bigint: true })).dev))?.digest);
+}, 60000);
 
 it("expires generated metrics even when an in-place write leaves directory stamps unchanged", async () => {
   const root = await mkdtemp(join(tmpdir(), "aem-generated-"));

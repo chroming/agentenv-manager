@@ -103,6 +103,7 @@ const api: AgentEnvApi = {
   inventoryWorktrees: (mode) => ipcRenderer.invoke("worktrees:inventory", mode),
   cancelWorktreeScan: () => ipcRenderer.invoke("worktrees:cancel-scan"),
   addWorktreeScanRoot: (path) => ipcRenderer.invoke("worktrees:add-root", path),
+  setWorktreeBuiltinRoot: (path, enabled) => ipcRenderer.invoke("worktrees:set-builtin-root", path, enabled),
   removeWorktreeScanRoot: (path) => ipcRenderer.invoke("worktrees:remove-root", path),
   worktreeRepositoryLinks: () => ipcRenderer.invoke("worktrees:repository-links"),
   worktreeChangedPaths: (common, path) => ipcRenderer.invoke("worktrees:changed-paths", common, path),

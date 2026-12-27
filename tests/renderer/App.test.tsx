@@ -419,6 +419,7 @@ const installApi = (overrides: Partial<AgentEnvApi> = {}) => {
     inventoryWorktrees: vi.fn().mockResolvedValue({ scanRoots: [], configuredRoots: [], entries: [], issues: [], incomplete: false, scannedAt: "2026-09-24T00:00:00.000Z" }),
     cancelWorktreeScan: vi.fn().mockResolvedValue(undefined),
     addWorktreeScanRoot: vi.fn().mockResolvedValue(undefined),
+    setWorktreeBuiltinRoot: vi.fn().mockResolvedValue(undefined),
     removeWorktreeScanRoot: vi.fn().mockResolvedValue(undefined),
     worktreeRepositoryLinks: vi.fn().mockResolvedValue([]),
     worktreeChangedPaths: vi.fn().mockResolvedValue(undefined),

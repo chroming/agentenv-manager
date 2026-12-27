@@ -19,7 +19,7 @@ import {
   AlignedResourceList, Button, CatalogSortMetric, ChoiceInput, ControlGroup, DetailList,
   DiagnosticMessage, DialogBody, DialogFooter, DialogHeader, EmptyState, IconButton,
   InteractiveStatus, ModalFrame, Notice, OperationStatusBar, PathListPreview, RefreshAction, ResourceRow, SectionLabel,
-  SearchField, SortMenu, TextAction, CatalogToolbar, CatalogFilters, FilterReset, SelectField, ResourceDisclosureSection, ToolbarOverflowMenu, ContextMenu
+  Switch, SearchField, SortMenu, TextAction, CatalogToolbar, CatalogFilters, FilterReset, SelectField, ResourceDisclosureSection, ToolbarOverflowMenu, ContextMenu
 } from "./ui";
 import { AIAnalysisReview } from "./AIAnalysisReview";
 import { useSearchDisclosure } from "../hooks/useSearchDisclosure";
@@ -78,6 +78,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
   const spaceLabel = t("Free up space");
   const [inventory, setInventory] = useState<WorktreeInventory>();
   const [scanning, setScanning] = useState(false);
+  const [quietRefresh, setQuietRefresh] = useState(false);
   const receiving = useRef(false);
   const acceptInventory = (value: WorktreeInventory) => {
     if (value.scanDelta && !receiving.current) return;
@@ -91,7 +92,7 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
       for (const entry of value.entries) {
         const key = entryKey(entry);
         const old = rows.get(key);
-        rows.set(key, old ? { ...entry, sizeBytes: old.sizeBytes, allocatedBytes: old.allocatedBytes, modifiedAt: old.modifiedAt, sourceAt: old.sourceAt } : entry);
+        rows.set(key, old && entry.measurementPending !== false ? { ...entry, sizeBytes: old.sizeBytes, allocatedBytes: old.allocatedBytes, modifiedAt: old.modifiedAt, sourceAt: old.sourceAt } : entry);
       }
       return { ...value, scannedAt: current?.scannedAt ?? value.scannedAt, entries: [...rows.values()],
         issues: current?.issues ?? [] };
@@ -156,7 +157,8 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
 
   useModalDialog({ open: open && !spaceEntries && (presentation === "dialog" || view !== "list"), dialogRef, initialFocusRef: closeRef, focusKey: view, onDismiss: dismiss, dismissDisabled: Boolean(busy) });
 
-  const refresh = async (visible = true, background = false) => {
+  const refresh = async (visible = true, background = false, quiet = false) => {
+    setQuietRefresh(quiet);
     if (visible) spaceCache.current.clear();
     const request = ++scanRequest.current;
     if (visible) { setScanning(true); setError(""); }
@@ -186,13 +188,14 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
     let active = true;
     setView("list");
     void (async () => {
+      let quiet = false;
       try {
         const cached = await window.agentEnv.cachedWorktreeInventory();
         if (!active) return;
-        if (cached.inventory) acceptInventory(cached.inventory);
+        if (cached.inventory) { acceptInventory(cached.inventory); quiet = true; }
         if (cached.fresh && !cached.scanning) return;
       } catch { /* A cache read failure must not prevent a real scan. */ }
-      if (active) await refresh(true, true);
+      if (active) await refresh(true, true, quiet);
     })();
     return () => {
       active = false;
@@ -343,12 +346,13 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
       setBusy("");
     }
   };
-  const removeLocation = async (path: string) => {
+  const updateLocation = async (path: string, enabled?: boolean) => {
     beginAction();
     setBusy(path);
     setError("");
     try {
-      await window.agentEnv.removeWorktreeScanRoot(path);
+      if (enabled === undefined) await window.agentEnv.removeWorktreeScanRoot(path);
+      else await window.agentEnv.setWorktreeBuiltinRoot(path, enabled);
       await refresh(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -628,8 +632,8 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
               busy={busy === "preview" && !preparingPath && disposalMode === "trash"} disabled={Boolean(busy) || !selectedEntries.length}
               onClick={() => void prepare(selectedEntries, "selection", "trash")}>{t("Move to Trash...")}</Button>
               <Button size="compact" variant="danger" busy={busy === "preview" && !preparingPath && disposalMode === "permanent"} disabled={Boolean(busy)} onClick={() => void prepare(selectedEntries, "selection", "permanent")}>{t("Delete permanently...")}</Button></ControlGroup>} /> : null}
-          {scanning && !inventory?.entries.length ? <EmptyState icon={<LoaderCircle className="is-spinning" size={25} />} title={t("Scanning Worktrees...")} /> : null}
-          {entriesByRepo.length === 0 && !scanning ? <EmptyState icon={<FolderGit2 size={25} />}
+          {scanning && !quietRefresh && !inventory?.entries.length ? <EmptyState icon={<LoaderCircle className="is-spinning" size={25} />} title={t("Scanning Worktrees...")} /> : null}
+          {entriesByRepo.length === 0 && (!scanning || quietRefresh) ? <EmptyState icon={<FolderGit2 size={25} />}
             title={filter === "all" ? t("No Worktrees found") : filter === "candidate" ? t("No automatically selectable Worktrees") : filter === "review" ? t("No Worktrees to review") : t("No excluded Worktrees")}
             description={repository ? <TextAction onClick={() => setRepository(undefined)}>{t("All workspaces")}</TextAction> : filter === "all" ? t("Add a scan location to look for local Git working directories.") : undefined} /> : null}
           {[false, true].map((ignored) => {
@@ -708,9 +712,19 @@ export const WorktreeDialog = ({ open, onClose, presentation = "dialog", initial
           <ControlGroup><Button size="compact" icon={<Plus size={15} />} busy={busy === "add-location"} disabled={Boolean(busy)} onClick={() => void addLocation()}>{t("Add location")}</Button></ControlGroup>
           {inventory?.issues.length ? <Notice tone="warning" icon={<AlertTriangle size={15} />}><span className="selectable">{inventory.issues.join("\n")}</span></Notice> : null}
           <AlignedResourceList actionTrack="compact" className="worktree-dialog__locations">
-            {inventory?.scanRoots.map((path) => <ResourceRow key={path} density="compact" appearance="plain" icon={<FolderSearch size={16} />} title={<span className="selectable" title={path}>{path}</span>}
-              description={inventory.configuredRoots.includes(path) ? t("Added location") : inventory.builtinRoots.includes(path) ? t("Common location") : t("From a saved Workspace")}
-              actions={inventory.configuredRoots.includes(path) ? <IconButton label={t("Remove scan location")} variant="ghost" busy={busy === path} disabled={Boolean(busy)} onClick={() => void removeLocation(path)}><X size={15} /></IconButton> : undefined} />)}
+            {inventory && [...new Set([...inventory.configuredRoots, ...inventory.builtinRoots, ...inventory.scanRoots])].map(path => {
+              const added = inventory.configuredRoots.includes(path);
+              const workspace = inventory.workspaceRoots?.includes(path);
+              const automatic = inventory.builtinRoots.includes(path);
+              const enabled = !inventory.disabledBuiltinRoots?.includes(path);
+              return <ResourceRow key={path} density="compact" appearance="plain" icon={<FolderSearch size={16} />}
+                title={<span className="selectable" title={path}>{path}</span>}
+                description={added ? t("Added location") : workspace || !automatic ? t("From a saved Workspace") : t("Common location")}
+                actions={added ? <IconButton label={t("Remove scan location")} variant="ghost" busy={busy === path}
+                  disabled={Boolean(busy)} onClick={() => void updateLocation(path)}><X size={15} /></IconButton>
+                  : automatic && !workspace ? <Switch label={t("Scan {{path}} automatically", { path })} size="compact"
+                    checked={enabled} disabled={Boolean(busy)} onClick={() => void updateLocation(path, !enabled)} /> : undefined} />;
+            })}
           </AlignedResourceList>
         </> : null}
         {view === "detail" && detail ? <>

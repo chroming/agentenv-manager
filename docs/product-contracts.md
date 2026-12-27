@@ -288,9 +288,11 @@ inventory includes existing common worktree locations (Superpowers, Codex, Claud
 Cursor and Orca), conventional repository containers and
 saved local Workspace roots, but it never scans the whole home directory by default.
 The visible scan scope must distinguish built-in, saved-Workspace, and manually added
-locations. A missing result only means no worktree was found within that scope.
+locations. A device-local switch may disable automatic discovery of a common
+root, without hiding an explicit location, saved Workspace or live registration.
+A missing result only means no worktree was found within that scope.
 Paths and Git common directories are canonicalized before deduplication. Traversal
-advances roots in round-robin order, breadth-first within each root under a shared
+advances roots in round-robin order, breadth-first within each root under a separate
 directory budget; large earlier locations cannot starve later locations. There is
 no fixed depth limit. Container traversal discovers repository entry points; Git
 registration then supplies all of that repository's Worktrees, including those
@@ -414,7 +416,12 @@ Worktree discovery streams verified directory identities, then status updates.
 Partial rows are for display and manual review only; they never become automatic
 cleanup candidates while unchecked. Keep current rows and manual selection stable
 during refresh. Only a completed scan replaces the inventory cache. Background
-refresh can reuse matching commit ancestry, but must reread local changes, locks
+refresh validates cached registrations first and independently reuses discovery
+for unchanged, complete locations for up to 30 minutes. Missing, changed or
+failed locations must be retried. Manual refresh bypasses discovery reuse.
+Generated-output pruning applies to discovery only. Diagnostics use counts,
+elapsed times and opaque slow-path IDs, never raw paths or command arguments.
+Background refresh can reuse matching commit ancestry, but must reread local changes, locks
 and registrations. Cleanup always validates the selected directory independently.
 
 Generated-folder review is opt-in and independent of whole-tree removal.
@@ -438,7 +445,13 @@ original expiry. Sensitive entries exclude their generated tree from cleanup
 but do not interrupt measurement. Discovery reads at most eight directories
 per batch, retaining separate bounds for Git checks. In-place edits can leave directory timestamps unchanged;
 explicit refresh bypasses these summaries and removal always verifies live files.
-Prioritize visible and selected rows without interrupting active work. Normal
+Allow provisional sizes as soon as linked directories are discovered, without
+changing Git review state. Only the current scan may publish measurements.
+Two measurement lanes may each use one helper for wide generated trees;
+combine inode identities across shards before reporting allocated space.
+Bound retained estimates by bytes, and use partial caches for measurement
+only, never as a complete preview. Prioritize visible and selected rows without
+interrupting active work. Normal
 inventory and measurements never run Git artifact eligibility checks or AI.
 
 Changing roots or removing/restoring worktrees invalidates cached inventory. Keep and

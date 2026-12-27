@@ -98,6 +98,8 @@ export const registerWorktreeIpc = (
   });
   diagnosticHandle("worktrees:list-recovery", (_event, scope: unknown) => service.listRecovery(z.enum(["trash", "all"]).optional().parse(scope)));
   handleMutation("worktrees:add-root", (_event, path: unknown) => service.addScanRoot(String(path)));
+  handleMutation("worktrees:set-builtin-root", (_event, path, enabled) =>
+    service.setBuiltinRoot(z.string().min(1).parse(path), z.boolean().parse(enabled)));
   handleMutation("worktrees:remove-root", (_event, path: unknown) => service.removeScanRoot(String(path)));
   handleMutation("worktrees:set-keep", (_event, commonDir: unknown, path: unknown, reason: unknown) =>
     service.setKeep(String(commonDir), String(path), reason === undefined ? undefined : String(reason)));

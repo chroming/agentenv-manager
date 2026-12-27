@@ -5,7 +5,11 @@ import { writeAtomic } from "../fileUtils";
 
 const strings = z.array(z.string());
 const inventorySchema = z.object({
-  discovery: z.object({ at: z.number(), roots: strings, anchors: z.array(z.tuple([z.string(), z.string()])) }).optional(),
+  discovery: z.object({ at: z.number(), locations: z.array(z.object({
+    root: z.string(), stamp: z.string(), at: z.number(), complete: z.boolean(),
+    anchors: z.array(z.tuple([z.string(), z.string()]))
+  })) }).optional().catch(undefined),
+  disabledBuiltinRoots: strings.optional(), workspaceRoots: strings.optional(),
   scanRoots: strings, configuredRoots: strings, builtinRoots: strings,
   workspaceAliases: z.record(z.string(), z.string()).optional(),
   issues: strings, incomplete: z.boolean(), scannedAt: z.string().datetime(),

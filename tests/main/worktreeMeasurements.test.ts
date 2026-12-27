@@ -37,6 +37,35 @@ it("reprioritizes waiting work without restarting either active worker", async (
   expect(measure.mock.calls.map(([path]) => path)).toEqual(["first", "second", "visible", "selected", "large", "later", "kept"]);
 });
 
+it("retains a result arriving during inventory save and publishes only with the final Git state", async () => {
+  const publish = vi.fn(async (_inventory: WorktreeInventory) => {});
+  const early = vi.fn();
+  const queue = createWorktreeMeasurements(new Map(), publish);
+  let finish!: (value: { sizeBytes: number }) => void;
+  const measure = vi.spyOn(snapshot, "measureWorktreeTree").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const offer = queue.begin(false, early);
+  offer({ ...inventory.entries[0], inspectionPending: true });
+  const prepared = queue.prepare(inventory, false);
+  finish({ sizeBytes: 18 });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(early).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+  queue.start(prepared);
+  await queue.drain();
+  expect(measure).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls[0][0].entries[0]).toMatchObject({ sizeBytes: 18, measurementPending: false });
+  queue.cancel();
+});
+
+it("does not restart measurement after cancellation during the inventory save", () => {
+  const measure = vi.spyOn(snapshot, "measureWorktreeTree");
+  const queue = createWorktreeMeasurements(new Map(), vi.fn());
+  const prepared = queue.prepare(inventory, false);
+  queue.cancel();
+  queue.start(prepared);
+  expect(measure).not.toHaveBeenCalled();
+});
+
 it("ignores a measurement that completes after cleanup or a newer scan cancelled it", async () => {
   let finish!: (value: { sizeBytes: number }) => void;
   vi.spyOn(snapshot, "measureWorktreeTree").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
