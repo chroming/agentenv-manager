@@ -7,10 +7,18 @@ import type { RuntimeDiagnostics } from "../runtimeDiagnostics";
 import { readAdvisory } from "../advisoryRead";
 
 export const registerWorktreeIpc = (
-  { diagnosticHandle, handleMutation }: Pick<IpcRegistrationHandles, "diagnosticHandle" | "handleMutation">,
+  { diagnosticHandle, handleMutation, handleQuiet }: Pick<IpcRegistrationHandles, "diagnosticHandle" | "handleMutation"> & {
+    handleQuiet: Electron.IpcMain["handle"];
+  },
   service: WorktreeService,
   diagnostics?: Pick<RuntimeDiagnostics, "record">
 ) => {
+  // Scroll hints have no filesystem authority and should not fill diagnostic logs.
+  handleQuiet("worktrees:prioritize", (_event, visible, selected) => {
+    const hints = (input: unknown): string[] => Array.isArray(input)
+      ? input.slice(0, 256).filter(path => typeof path === "string") : [];
+    service.prioritizeMeasurements(hints(visible), hints(selected));
+  });
   const removals = new Map<string, { controller: AbortController; sender: Electron.WebContents }>();
   const sendProgress = (event: Electron.IpcMainInvokeEvent, value: WorktreeOperationProgress) => {
     try { if (!event.sender.isDestroyed()) event.sender.send("worktrees:progress", value); }

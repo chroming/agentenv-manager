@@ -38,6 +38,7 @@ const fixture = async (gitAvailable = true) => {
   });
   const handlers = new Map<string, IpcHandler>();
   registerWorktreeIpc({
+    handleQuiet: (channel, handler) => handlers.set(channel, handler),
     diagnosticHandle: (channel, handler) => handlers.set(channel, (event, ...args) =>
       diagnostics.runIpcOperation(channel, args, () => handler(event, ...args))),
     handleMutation: (channel, handler) => handlers.set(channel, handler)
@@ -48,6 +49,13 @@ const fixture = async (gitAvailable = true) => {
 };
 
 describe("Worktree scan IPC lifecycle", () => {
+  it("bounds scroll hints without logging viewport changes", async () => {
+    const { invoke, service, diagnostics } = await fixture();
+    const prioritize = vi.spyOn(service, "prioritizeMeasurements");
+    await invoke("worktrees:prioritize", Array(300).fill("row"), [false, "selected"]);
+    expect(prioritize).toHaveBeenCalledWith(Array(256).fill("row"), ["selected"]);
+    expect(JSON.stringify(await diagnostics.readRecentEvents())).not.toContain("worktrees:prioritize");
+  });
   it("keeps actual worker evidence in the copyable timeout issue and records live worker identity", async () => {
     const { invoke, service, diagnostics } = await fixture();
     const removal = { stage: "removing" as const, elapsedMs: 120_750, pid: 9010,
